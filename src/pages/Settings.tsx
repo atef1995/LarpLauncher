@@ -29,6 +29,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [saving, setSaving] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTarget, setMoveTarget] = useState<string | null>(null);
+  const [movePath, setMovePath] = useState("");
   const [targetDisk, setTargetDisk] = useState<DiskInfo | null>(null);
   const [probing, setProbing] = useState(false);
   const [autosaving, setAutosaving] = useState(false);
@@ -165,15 +166,13 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     if (saved) setForm(saved);
   };
 
-  const startMove = async () => {
+  const probeMove = async (path: string) => {
+    if (!path.trim()) return;
+    setProbing(true);
     try {
-      const picked = await api.pickFolder();
-      if (!picked) return;
-      setProbing(true);
-      const info = await api.diskInfo(picked);
+      const info = await api.diskInfo(path);
       setTargetDisk(info);
-      setMoveTarget(picked);
-      setMoveOpen(true);
+      setMoveTarget(path);
     } catch (error) {
       launcher.toast("error", errorText(error));
     } finally {
@@ -181,9 +180,29 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     }
   };
 
+  const startMove = () => {
+    setMoveOpen(true);
+    setTargetDisk(null);
+    setMoveTarget(null);
+    setMovePath("");
+  };
+
+  const browseMove = async () => {
+    const picked = await api.pickFolder();
+    if (picked) {
+      setMovePath(picked);
+      await probeMove(picked);
+    }
+  };
+
   const confirmMove = async () => {
-    if (!moveTarget) return;
-    const report = await launcher.moveDataFolder(moveTarget);
+    const target = moveTarget ?? movePath.trim();
+    if (!target) return;
+    if (target !== moveTarget) {
+      await probeMove(target);
+      return;
+    }
+    const report = await launcher.moveDataFolder(target);
     if (report) setMoveOpen(false);
   };
 
@@ -252,7 +271,19 @@ export function Settings({ launcher }: { launcher: Launcher }) {
           </div>
         </header>
 
-        <Tabs defaultValue="game" className="space-y-5">
+        <Tabs
+          defaultValue="game"
+          className="space-y-5"
+          onValueChange={(tab) => {
+            // These panes show live disk state; refresh when the user opens them.
+            if (tab === "advanced") {
+              api.sharedSaves().then(setShared).catch(() => undefined);
+            }
+            if (tab === "storage") {
+              api.driverCacheInfo().then(setDriverCache).catch(() => undefined);
+            }
+          }}
+        >
           <TabsList className="grid w-full max-w-[440px] grid-cols-4">
             <TabsTrigger value="game">Game</TabsTrigger>
             <TabsTrigger value="performance">Performance</TabsTrigger>
@@ -275,6 +306,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               >
                 <div className="flex gap-2">
                   <Input
+                    aria-label="Game folder"
                     value={form.gameDir}
                     placeholder="C:\\Games\\Your Game"
                     onChange={(event) => update({ gameDir: event.target.value })}
@@ -292,6 +324,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               >
                 <div className="flex gap-2">
                   <Input
+                    aria-label="Game executable"
                     value={form.gameExe}
                     placeholder="C:\\Games\\Your Game\\game.exe"
                     onChange={(event) => update({ gameExe: event.target.value })}
@@ -887,11 +920,23 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             </DialogHeader>
 
             <div className="space-y-3">
-              <div className="rounded-lg border border-border bg-secondary/30 px-3 py-2">
-                <p className="text-[10.5px] uppercase tracking-wide text-muted-foreground">New location</p>
-                <p className="truncate font-mono text-[11.5px]" title={moveTarget ?? ""}>
-                  {moveTarget}
-                </p>
+              <div className="space-y-2">
+                <Label htmlFor="move-target">New location</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="move-target"
+                    value={movePath}
+                    spellCheck={false}
+                    placeholder="D:\LarpLauncherData"
+                    onChange={(event) => setMovePath(event.target.value)}
+                    onBlur={() => void probeMove(movePath)}
+                  />
+                  <Button variant="secondary" onClick={() => void browseMove()}>
+                    <FolderOpen />
+                    Browse…
+                  </Button>
+                </div>
+                {probing && <p className="text-[11.5px] text-muted-foreground">Checking…</p>}
               </div>
 
               {targetDisk && (

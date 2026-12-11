@@ -17,14 +17,19 @@ mod util;
 use tauri::Manager;
 
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+    let mut builder = tauri::Builder::default();
+    // End-to-end tests launch several isolated instances; the single-instance
+    // guard would hand the second launch to the first one.
+    if std::env::var_os("LARP_E2E").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .setup(|app| {
             let state = state::AppState::init()
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;

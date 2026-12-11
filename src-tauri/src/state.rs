@@ -62,9 +62,14 @@ pub struct AppState {
 
 impl AppState {
     pub fn init() -> Result<Self, String> {
-        let base = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map_err(|_| "LOCALAPPDATA is not set".to_string())?;
+        // LARP_HOME isolates a test run (or a portable copy) from the real
+        // %LOCALAPPDATA%\LarpLauncher without changing any other path.
+        let base = match std::env::var_os("LARP_HOME") {
+            Some(home) => PathBuf::from(home),
+            None => std::env::var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .map_err(|_| "LOCALAPPDATA is not set".to_string())?,
+        };
         let root = base.join("LarpLauncher");
 
         // Everything (config, state, logs, runners, downloads) lives under the

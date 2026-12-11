@@ -63,6 +63,11 @@ fn larp_dir(state: &AppState) -> Option<PathBuf> {
 }
 
 fn windows_larp() -> Option<PathBuf> {
+    // An isolated run (LARP_HOME, used by the E2E suite) must not touch the
+    // machine-wide %LOCALAPPDATA%\larp that real forks read.
+    if let Some(home) = std::env::var_os("LARP_HOME") {
+        return Some(PathBuf::from(home).join("larp"));
+    }
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("larp"))
 }
 
