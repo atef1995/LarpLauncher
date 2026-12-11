@@ -32,6 +32,8 @@ pub struct Config {
     pub install_parent: String,
     /// Disable the small UI transitions (accessibility).
     pub reduced_motion: bool,
+    /// The first-run tour was finished or skipped.
+    pub onboarding_done: bool,
 }
 
 impl Default for Config {
@@ -48,6 +50,7 @@ impl Default for Config {
             data_root: String::new(),
             install_parent: String::new(),
             reduced_motion: false,
+            onboarding_done: false,
         }
     }
 }
@@ -65,6 +68,7 @@ pub struct SettingsPatch {
     pub extra_args: Option<String>,
     pub selected_runner: Option<String>,
     pub reduced_motion: Option<bool>,
+    pub onboarding_done: Option<bool>,
 }
 
 impl Config {
@@ -106,6 +110,9 @@ impl Config {
         }
         if let Some(v) = patch.reduced_motion {
             self.reduced_motion = v;
+        }
+        if let Some(v) = patch.onboarding_done {
+            self.onboarding_done = v;
         }
     }
 }

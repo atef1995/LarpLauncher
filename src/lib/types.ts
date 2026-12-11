@@ -14,6 +14,8 @@ export type Config = {
   /** Remembered parent folder for custom installs; empty = the data folder. */
   installParent: string;
   reducedMotion: boolean;
+  /** The first-run tour was finished or skipped. */
+  onboardingDone: boolean;
 };
 
 export type SettingsPatch = Partial<Config>;

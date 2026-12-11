@@ -31,6 +31,33 @@ async function adopt(app: TestApp, folderName: string) {
   await expect(app.page.getByRole("button", { name: "Use this folder" })).toBeHidden();
 }
 
+test("a brand-new user gets the Driver.js guided tour", async () => {
+  const app = await launchApp({ dismissOnboarding: false });
+  try {
+    const { page } = app;
+    const popover = page.locator(".driver-popover");
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText("Welcome to Larp Launcher");
+
+    for (let step = 0; step < 20; step++) {
+      if (await popover.getByRole("button", { name: "Start playing" }).count()) break;
+      await popover.getByRole("button", { name: "Next" }).click();
+    }
+    await expect(popover).toContainText("That's the tour");
+    await popover.getByRole("button", { name: "Start playing" }).click();
+    await expect(popover).toBeHidden();
+
+    const configPath = path.join(app.home, "config.json");
+    for (let attempt = 0; attempt < 40 && !fs.existsSync(configPath); attempt++) {
+      await page.waitForTimeout(150);
+    }
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    expect(config.onboardingDone).toBe(true);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a new user configures the game, adopts an existing install and autosaves settings", async () => {
   const app = await launchApp();
   try {

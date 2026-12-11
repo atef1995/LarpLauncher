@@ -54,7 +54,7 @@ export function Runners({ launcher }: { launcher: Launcher }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col px-7 pb-5 pt-6">
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-3" data-tour="runners-header">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight">Runners</h1>
           <p className="mt-1 text-[13px] text-muted-foreground">

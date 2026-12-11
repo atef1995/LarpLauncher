@@ -49,7 +49,7 @@ async function waitForCdp(port: number, timeoutMs = 90_000): Promise<void> {
  * LARP_HOME, a fake game folder, no network needed. LARP_E2E skips the
  * single-instance guard so several isolated instances can run side by side.
  */
-export async function launchApp(setup?: { game?: boolean }): Promise<TestApp> {
+export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: boolean }): Promise<TestApp> {
   if (!fs.existsSync(EXE)) {
     throw new Error(`${EXE} is missing. Run "npm run e2e:build" first.`);
   }
@@ -61,6 +61,15 @@ export async function launchApp(setup?: { game?: boolean }): Promise<TestApp> {
 
   if (setup?.game !== false) {
     fs.writeFileSync(path.join(gameDir, "game_scarlett_master.exe"), "stub");
+  }
+  if (setup?.dismissOnboarding !== false) {
+    // The tour is covered by its own test; every other scenario starts past it.
+    const homeRoot = path.join(home, "LarpLauncher");
+    fs.mkdirSync(homeRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(homeRoot, "config.json"),
+      JSON.stringify({ onboardingDone: true }, null, 2),
+    );
   }
 
   const port = await freePort();

@@ -29,7 +29,7 @@ export function Sidebar({
 }) {
   return (
     <aside className="flex w-[232px] shrink-0 flex-col border-r border-border bg-card/60 px-3 py-4">
-      <div className="mb-6 flex items-center gap-2.5 px-2">
+      <div className="mb-6 flex items-center gap-2.5 px-2" data-tour="brand">
         <img
           src={icon}
           alt=""
@@ -49,6 +49,7 @@ export function Sidebar({
             <button
               key={item.id}
               type="button"
+              data-tour={`nav-${item.id}`}
               onClick={() => onNavigate(item.id)}
               aria-current={active ? "page" : undefined}
               className={cn(
@@ -89,6 +90,7 @@ export function Sidebar({
 
         <button
           type="button"
+          data-tour="nav-settings"
           onClick={() => onNavigate("settings")}
           className="flex w-full items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

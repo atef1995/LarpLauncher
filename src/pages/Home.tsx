@@ -87,7 +87,7 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1100px] px-7 py-6">
-        <header className="mb-6 flex items-end justify-between gap-4">
+        <header className="mb-6 flex items-end justify-between gap-4" data-tour="home-hero">
           <div>
             <h1 className="text-[22px] font-semibold tracking-tight">Ready when you are</h1>
             <p className="mt-1 text-[13px] text-muted-foreground">

@@ -48,9 +48,19 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [importing, setImporting] = useState(false);
   const [shared, setShared] = useState<SharedStatus | null>(null);
   const [cacheReport, setCacheReport] = useState<CacheReport | null>(null);
+  const [tab, setTab] = useState("game");
   const [driverCache, setDriverCache] = useState<DriverCache | null>(null);
   const [movingCache, setMovingCache] = useState(false);
   const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail;
+      if (target) setTab(target);
+    };
+    window.addEventListener("larp-tour-tab", handler);
+    return () => window.removeEventListener("larp-tour-tab", handler);
+  }, []);
 
   useEffect(() => {
     api
@@ -285,9 +295,11 @@ export function Settings({ launcher }: { launcher: Launcher }) {
         </header>
 
         <Tabs
-          defaultValue="game"
+          value={tab}
           className="space-y-5"
-          onValueChange={(tab) => {
+          onValueChange={(next) => {
+            setTab(next);
+            const tab = next;
             // These panes show live disk state; refresh when the user opens them.
             if (tab === "advanced") {
               api.sharedSaves().then(setShared).catch(() => undefined);
@@ -306,7 +318,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
           </TabsList>
 
           <TabsContent value="game" className="space-y-5">
-          <Card>
+          <Card data-tour="settings-game">
             <CardHeader className="pb-3">
               <h2 className="text-[15px] font-semibold">Game</h2>
               <p className="text-xs text-muted-foreground">
@@ -358,7 +370,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card data-tour="settings-profile">
             <CardHeader className="pb-3">
               <h2 className="text-[15px] font-semibold">Launch profile</h2>
               <p className="text-xs text-muted-foreground">
@@ -636,9 +648,12 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               <p className="mt-2 text-[11.5px] text-muted-foreground">
                 No game files, keys or SDKs are included or downloaded.
               </p>
+              <Button variant="secondary" size="sm" className="mt-3" onClick={launcher.openOnboarding}>
+                Show the welcome tour
+              </Button>
             </CardContent>
           </Card>
-          <Card>
+          <Card data-tour="shared-saves">
             <CardHeader className="flex-row items-start justify-between pb-3">
               <div>
                 <h2 className="text-[15px] font-semibold">Shared saves &amp; shader cache</h2>
@@ -698,7 +713,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
           </TabsContent>
 
           <TabsContent value="storage" className="space-y-5">
-          <Card>
+          <Card data-tour="storage-import">
             <CardHeader className="flex-row items-start justify-between pb-3">
               <div>
                 <h2 className="text-[15px] font-semibold">Use an existing install</h2>
@@ -767,7 +782,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card data-tour="storage-data">
             <CardHeader className="pb-3">
               <h2 className="text-[15px] font-semibold">Storage</h2>
               <p className="text-xs text-muted-foreground">Everything the launcher owns lives here.</p>
@@ -846,7 +861,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               </p>
             </CardContent>
           </Card>
-          <Card>
+          <Card data-tour="storage-cache">
             <CardHeader className="flex-row items-start justify-between pb-3">
               <div>
                 <h2 className="text-[15px] font-semibold">Shader &amp; pipeline cache</h2>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sidebar, type Page } from "@/components/Sidebar";
 import { CrashDialog } from "@/components/CrashDialog";
 import { InstallDialog } from "@/components/InstallDialog";
@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useLauncher } from "@/lib/useLauncher";
+import { runTour } from "@/lib/tour";
 import icon from "@/assets/icon.png";
 import { Home } from "@/pages/Home";
 import { Runners } from "@/pages/Runners";
@@ -15,6 +16,29 @@ import { Settings } from "@/pages/Settings";
 export default function App() {
   const launcher = useLauncher();
   const [page, setPage] = useState<Page>("home");
+  const tourStarted = useRef(false);
+
+  useEffect(() => {
+    if (!launcher.onboarding || tourStarted.current) return;
+    tourStarted.current = true;
+    const timer = window.setTimeout(() => {
+      void runTour(() => {
+        tourStarted.current = false;
+        void launcher.finishOnboarding();
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [launcher.onboarding, launcher.finishOnboarding]);
+
+  // The Driver.js tour asks the app to switch pages between segments.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const target = (event as CustomEvent<Page>).detail;
+      if (target) setPage(target);
+    };
+    window.addEventListener("larp-tour-page", handler);
+    return () => window.removeEventListener("larp-tour-page", handler);
+  }, []);
 
   return (
     <TooltipProvider delayDuration={250}>

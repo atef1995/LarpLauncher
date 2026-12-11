@@ -192,6 +192,20 @@ export function useLauncher() {
     [refresh, toast],
   );
 
+  // First-run tour: open once when the saved config has not seen it yet.
+  const [onboarding, setOnboarding] = useState(false);
+  const finishOnboarding = useCallback(async () => {
+    setOnboarding(false);
+    await saveSettings({ onboardingDone: true });
+  }, [saveSettings]);
+  const openOnboarding = useCallback(() => setOnboarding(true), []);
+  const firstRunChecked = useRef(false);
+  useEffect(() => {
+    if (!boot || firstRunChecked.current) return;
+    firstRunChecked.current = true;
+    if (!boot.config.onboardingDone) setOnboarding(true);
+  }, [boot]);
+
   const installRuntimes = useCallback(
     async (id: string) => {
       toast("info", "Fetching runtimes — progress is in the console.");
@@ -414,6 +428,9 @@ export function useLauncher() {
     applyRecommendation,
     install,
     installRuntimes,
+    onboarding,
+    openOnboarding,
+    finishOnboarding,
     installPrompt,
     startInstall,
     closeInstall,
