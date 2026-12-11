@@ -219,7 +219,7 @@ fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_link(path: &Path) -> Result<(), String> {
+pub(crate) fn remove_link(path: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(path)
         .map_err(|e| format!("read {}: {e}", path.display()))?;
     if meta.file_type().is_dir() && !meta.file_type().is_symlink() {

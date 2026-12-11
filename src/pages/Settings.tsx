@@ -53,12 +53,10 @@ export function Settings({ launcher }: { launcher: Launcher }) {
       .catch(() => setDriverCache(null));
   }, []);
 
-  const moveDriverCache = async () => {
-    const picked = await api.pickFolder();
-    if (!picked) return;
+  const moveCacheTo = async (target: string) => {
     setMovingCache(true);
     try {
-      const report = await api.moveDriverCache(picked);
+      const report = await api.moveDriverCache(target);
       setDriverCache(report);
       launcher.toast("success", `Shader cache moved to ${report.target}`);
     } catch (error) {
@@ -66,6 +64,11 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     } finally {
       setMovingCache(false);
     }
+  };
+
+  const browseCacheMove = async () => {
+    const picked = await api.pickFolder();
+    if (picked) await moveCacheTo(picked);
   };
 
   const linkShared = async () => {
@@ -820,20 +823,50 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                     <span className="font-medium text-foreground/90">{bytes(driverCache.bytes)}</span>{" "}
                     at <span className="font-mono text-foreground/80">{driverCache.path}</span>
                   </p>
+                  <p className="text-muted-foreground">
+                    {driverCache.drive || "Its drive"} has{" "}
+                    <span className={driverCache.low ? "font-medium text-amber" : "text-foreground/90"}>
+                      {bytes(driverCache.free)} free
+                    </span>{" "}
+                    of {bytes(driverCache.total)}.
+                  </p>
                   {driverCache.moved && (
                     <p className="text-[11.5px] text-muted-foreground">
                       Really stored at{" "}
                       <span className="font-mono text-foreground/80">{driverCache.target}</span>.
                     </p>
                   )}
+                  {driverCache.low && (
+                    <p className="text-[11.5px] text-amber">
+                      That drive is nearly full — the driver cache only grows, so move it to a
+                      roomier one.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {driverCache.low && (() => {
+                      const roomy = driverCache.volumes.find(
+                        (volume) =>
+                          !volume.current && volume.free > driverCache.bytes + 2 * 1024 ** 3,
+                      );
+                      return roomy ? (
+                        <Button
+                          loading={movingCache}
+                          onClick={() => void moveCacheTo(`${roomy.root}\NvidiaDXCache`)}
+                        >
+                          <FolderInput />
+                          Move to {roomy.root} ({bytes(roomy.free)} free)
+                        </Button>
+                      ) : null;
+                    })()}
+                    <Button variant="secondary" loading={movingCache} onClick={() => void browseCacheMove()}>
+                      <FolderOpen />
+                      Choose folder…
+                    </Button>
+                  </div>
                   <p className="text-[11.5px] text-muted-foreground">
                     Moving it leaves a junction behind, so the driver keeps writing there. The
                     cache is regenerable; no saves are involved. Close the game first.
                   </p>
-                  <Button loading={movingCache} onClick={() => void moveDriverCache()}>
-                    <FolderInput />
-                    {driverCache.moved ? "Move again…" : "Move to another drive…"}
-                  </Button>
                 </>
               )}
             </CardContent>

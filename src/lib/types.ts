@@ -47,11 +47,18 @@ export type RunnerView = {
   runtimesReady: boolean;
 };
 
+export type Volume = { root: string; free: number; total: number; current: boolean };
+
 export type DriverCache = {
   path: string;
   bytes: number;
   target: string;
   moved: boolean;
+  drive: string;
+  free: number;
+  total: number;
+  low: boolean;
+  volumes: Volume[];
 };
 
 export type SharedStatus = {
