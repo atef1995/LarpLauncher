@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
 import { Sidebar, type Page } from "@/components/Sidebar";
 import { CrashDialog } from "@/components/CrashDialog";
 import { InstallDialog } from "@/components/InstallDialog";
@@ -8,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useLauncher } from "@/lib/useLauncher";
+import icon from "@/assets/icon.png";
 import { Home } from "@/pages/Home";
 import { Runners } from "@/pages/Runners";
 import { Settings } from "@/pages/Settings";
@@ -60,9 +60,7 @@ function Splash({ error, onRetry }: { error: string | null; onRetry: () => void 
   return (
     <div className="app-bg grid h-screen w-screen place-items-center px-6">
       <div className="w-full max-w-md text-center">
-        <div className="mx-auto grid size-14 place-items-center rounded-xl bg-gradient-to-br from-primary/25 to-violet/20 ring-1 ring-inset ring-white/10">
-          <Play className="size-6 fill-primary text-primary" />
-        </div>
+        <img src={icon} alt="" className="mx-auto size-14 rounded-xl ring-1 ring-inset ring-white/10" />
         <h1 className="mt-4 text-lg font-semibold tracking-tight">Larp Launcher</h1>
         {error ? (
           <>

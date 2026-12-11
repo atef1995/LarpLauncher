@@ -1,4 +1,5 @@
-import { ChevronRight, House, Layers, Play, Settings } from "lucide-react";
+import { ChevronRight, House, Layers, Settings } from "lucide-react";
+import icon from "@/assets/icon.png";
 import { cn } from "@/lib/utils";
 import { shortPath } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -29,9 +30,11 @@ export function Sidebar({
   return (
     <aside className="flex w-[232px] shrink-0 flex-col border-r border-border bg-card/60 px-3 py-4">
       <div className="mb-6 flex items-center gap-2.5 px-2">
-        <div className="grid size-9 place-items-center rounded-lg bg-gradient-to-br from-primary/25 to-violet/20 ring-1 ring-inset ring-white/10">
-          <Play className="size-4 fill-primary text-primary" />
-        </div>
+        <img
+          src={icon}
+          alt=""
+          className="size-9 rounded-lg ring-1 ring-inset ring-white/10"
+        />
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold tracking-tight">Larp Launcher</div>
           <div className="text-[11px] text-muted-foreground">v0.2.0</div>
