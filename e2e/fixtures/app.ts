@@ -30,7 +30,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function waitForCdp(port: number, timeoutMs = 60_000): Promise<void> {
+async function waitForCdp(port: number, timeoutMs = 90_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -99,16 +99,7 @@ export async function launchApp(setup?: { game?: boolean }): Promise<TestApp> {
         } catch {
           // exited on its own
         }
-        // WebView2 can keep a file handle for a moment; cleanup must never fail
-        // a passing test.
-        for (let attempt = 0; attempt < 10; attempt++) {
-          try {
-            fs.rmSync(root, { recursive: true, force: true });
-            break;
-          } catch {
-            await new Promise((resolve) => setTimeout(resolve, 300));
-          }
-        }
+        await removeTree(root);
       },
     };
   } catch (error) {
@@ -117,9 +108,23 @@ export async function launchApp(setup?: { game?: boolean }): Promise<TestApp> {
     } catch {
       // ignore
     }
-    fs.rmSync(root, { recursive: true, force: true });
+    // Never mask the real launch failure with an EBUSY from WebView2's profile.
+    await removeTree(root);
     throw error;
   }
+}
+
+/** WebView2's profile files are released asynchronously after the process dies. */
+async function removeTree(root: string): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 0 });
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  console.warn(`left behind ${root} (WebView2 still holds it)`);
 }
 
 /** Creates a community-install-looking folder another launcher could own. */

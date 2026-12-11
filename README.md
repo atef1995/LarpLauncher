@@ -68,9 +68,11 @@ npm run e2e         # Playwright, attaches to the app over WebView2 CDP
 npx playwright test -g "shared saves"   # single scenario
 ```
 
-Tests live in `e2e/` (`fixtures/app.ts` launches and cleans up an instance per test). CI runs
-the same steps in the `e2e` job. `LARP_HOME` and `LARP_E2E` are test-only switches: the first
-moves the launcher's data root, the second disables the single-instance guard.
+Tests live in `e2e/` (`fixtures/app.ts` launches and cleans up an instance per test). The
+suite is **local-only**: on hosted CI runners `msedgewebview2` children outlive the kill and
+keep the temp profile locked, so the next launch has no CDP port. CI keeps the Windows build,
+type-check and Rust tests. `LARP_HOME` and `LARP_E2E` are test-only switches: the first moves
+the launcher's data root, the second disables the single-instance guard.
 
 ## Where files live
 
