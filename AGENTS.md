@@ -70,6 +70,9 @@ errors, comments explaining the why).
   Rust warns "function is never used" and the UI's `invoke` rejects at runtime.
 - **Tailwind source pins:** `src/styles.css` lists explicit `@source` globs because automatic
   detection fails here. A new top-level folder without a pin produces a UI with no utilities.
+- **Pipeline cache keys are build-scoped.** Sharing the folder is not the same as reusing
+  blobs: each fork compiles its own set once (`cache_report_cmd` exposes the folder, sizes
+  and whether each runner resolves inside it). Never copy or force blobs between builds.
 - **Junctions are directories.** `data\7952987A` and `cache` may be junctions to another
   install. Use `shared::remove_link`, never `remove_dir_all`, on a linked path — the latter
   deletes the user's saves. Check `symlink_metadata().file_type().is_symlink()`.

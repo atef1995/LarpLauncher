@@ -47,6 +47,25 @@ export type RunnerView = {
   runtimesReady: boolean;
 };
 
+export type CacheSection = { name: string; bytes: number; modifiedUnix: number };
+export type RunnerCache = {
+  id: string;
+  name: string;
+  installDir: string;
+  cacheDir: string;
+  cacheShared: boolean;
+  dataDir: string;
+  dataShared: boolean;
+};
+export type CacheReport = {
+  path: string;
+  bytes: number;
+  linked: boolean;
+  sections: CacheSection[];
+  runners: RunnerCache[];
+  note: string;
+};
+
 export type Volume = { root: string; free: number; total: number; current: boolean };
 
 export type DriverCache = {

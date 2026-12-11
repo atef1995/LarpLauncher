@@ -3,7 +3,15 @@ import type { ReactNode } from "react";
 import { AlertTriangle, Check, FolderInput, FolderOpen, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorText } from "@/lib/api";
 import { bytes } from "@/lib/format";
-import type { Config, DiskInfo, DriverCache, EnvRow, ForeignInstall, SharedStatus } from "@/lib/types";
+import type {
+  CacheReport,
+  Config,
+  DiskInfo,
+  DriverCache,
+  EnvRow,
+  ForeignInstall,
+  SharedStatus,
+} from "@/lib/types";
 import type { Launcher } from "@/lib/useLauncher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,6 +47,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [importTarget, setImportTarget] = useState<ForeignInstall | null>(null);
   const [importing, setImporting] = useState(false);
   const [shared, setShared] = useState<SharedStatus | null>(null);
+  const [cacheReport, setCacheReport] = useState<CacheReport | null>(null);
   const [driverCache, setDriverCache] = useState<DriverCache | null>(null);
   const [movingCache, setMovingCache] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -52,6 +61,10 @@ export function Settings({ launcher }: { launcher: Launcher }) {
       .driverCacheInfo()
       .then(setDriverCache)
       .catch(() => setDriverCache(null));
+    api
+      .cacheReport()
+      .then(setCacheReport)
+      .catch(() => setCacheReport(null));
   }, []);
 
   const moveCacheTo = async (target: string) => {
@@ -281,6 +294,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             }
             if (tab === "storage") {
               api.driverCacheInfo().then(setDriverCache).catch(() => undefined);
+              api.cacheReport().then(setCacheReport).catch(() => undefined);
             }
           }}
         >
@@ -832,6 +846,63 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               </p>
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader className="flex-row items-start justify-between pb-3">
+              <div>
+                <h2 className="text-[15px] font-semibold">Shader &amp; pipeline cache</h2>
+                <p className="text-xs text-muted-foreground">
+                  Where every fork writes compiled pipelines and shader translations.
+                </p>
+              </div>
+              {cacheReport?.linked && (
+                <Badge variant="emerald" dot>
+                  Shared
+                </Badge>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3 pt-0 text-[12.5px] leading-5">
+              {!cacheReport ? (
+                <p className="text-muted-foreground">Checking…</p>
+              ) : !cacheReport.path ? (
+                <p className="text-muted-foreground">{cacheReport.note}</p>
+              ) : (
+                <>
+                  <p className="text-muted-foreground">
+                    <span className="font-medium text-foreground/90">{bytes(cacheReport.bytes)}</span>{" "}
+                    at <span className="font-mono text-foreground/80">{cacheReport.path}</span>
+                  </p>
+                  <div className="space-y-1">
+                    {cacheReport.sections.map((section) => (
+                      <div key={section.name} className="flex items-baseline justify-between gap-3">
+                        <span className="font-mono text-[11.5px] text-foreground/80">{section.name}</span>
+                        <span className="text-[11.5px] tabular-nums text-muted-foreground">
+                          {bytes(section.bytes)}
+                          {section.modifiedUnix > 0 &&
+                            ` · last write ${new Date(section.modifiedUnix * 1000).toLocaleString()}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-1 border-t border-border/60 pt-2">
+                    {cacheReport.runners.map((runner) => (
+                      <p key={runner.id} className="text-[11.5px] text-muted-foreground">
+                        <span className="text-foreground/90">{runner.name}</span>
+                        {" → "}
+                        <span className="font-mono">
+                          {runner.cacheShared ? cacheReport.path : runner.cacheDir}
+                        </span>
+                        {!runner.cacheShared && (
+                          <span className="text-amber"> (separate folder — not sharing)</span>
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                  <p className="text-[11.5px] text-muted-foreground">{cacheReport.note}</p>
+                </>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader className="flex-row items-start justify-between pb-3">
               <div>

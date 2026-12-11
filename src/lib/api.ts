@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Bootstrap,
+  CacheReport,
   Config,
   DiskInfo,
   DriverCache,
@@ -31,6 +32,8 @@ export const api = {
 
   driverCacheInfo: () => invoke<DriverCache | null>("driver_cache_info"),
   moveDriverCache: (target: string) => invoke<DriverCache>("move_driver_cache", { target }),
+
+  cacheReport: () => invoke<CacheReport>("cache_report_cmd"),
 
   sharedSaves: () => invoke<SharedStatus>("shared_saves"),
   enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),

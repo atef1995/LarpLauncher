@@ -143,6 +143,11 @@ fn canonical_saves(state: &AppState) -> Option<PathBuf> {
 /// True when the title or one of the runners is already running outside this
 /// launcher, which must not overlap a save-writing launch.
 pub fn running_image() -> Option<String> {
+    // Tests run on developer machines that may have a real game open; the
+    // isolated LARP_HOME means those processes share nothing with the test.
+    if std::env::var_os("LARP_E2E").is_some() {
+        return None;
+    }
     let mut command = std::process::Command::new("tasklist");
     command.args(["/NH", "/FO", "CSV"]);
     #[cfg(windows)]
@@ -465,4 +470,127 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+// ---- Cache report (`Settings -> Storage -> Shader & pipeline cache`) ----
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheSection {
+    pub name: String,
+    pub bytes: u64,
+    /// Directory mtime, seconds since the epoch; 0 when unknown.
+    pub modified_unix: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerCache {
+    pub id: String,
+    pub name: String,
+    pub install_dir: String,
+    pub cache_dir: String,
+    /// The runner's cache resolves inside the shared folder.
+    pub cache_shared: bool,
+    pub data_dir: String,
+    pub data_shared: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheReport {
+    /// Shared cache folder (LarpCity's), empty when no LarpCity install exists.
+    pub path: String,
+    pub bytes: u64,
+    pub linked: bool,
+    pub sections: Vec<CacheSection>,
+    pub runners: Vec<RunnerCache>,
+    pub note: String,
+}
+
+fn modified_unix(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|delta| delta.as_secs())
+        .unwrap_or(0)
+}
+
+fn resolved(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn inside(child: &Path, parent: &Path) -> bool {
+    let child = resolved(child).to_string_lossy().to_lowercase();
+    let parent = resolved(parent).to_string_lossy().to_lowercase();
+    !parent.is_empty() && child.starts_with(&parent)
+}
+
+pub fn cache_report(state: &AppState) -> CacheReport {
+    let canonical = larp_dir(state).map(|dir| dir.join("cache"));
+    let Some(cache) = canonical.as_ref() else {
+        return CacheReport {
+            path: String::new(),
+            bytes: 0,
+            linked: false,
+            sections: Vec::new(),
+            runners: Vec::new(),
+            note: "Install LarpCity first: its folder holds the cache every fork shares.".to_string(),
+        };
+    };
+
+    let mut sections = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(cache) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            sections.push(CacheSection {
+                name: entry.file_name().to_string_lossy().to_string(),
+                bytes: crate::util::dir_size(&path),
+                modified_unix: modified_unix(&path),
+            });
+        }
+    }
+    sections.sort_by_key(|section| std::cmp::Reverse(section.bytes));
+
+    let mut runners = Vec::new();
+    for id in FAMILY {
+        let record = state.record(id);
+        let install = state.install_dir(id);
+        if !install.is_dir() || (record.source.is_empty() && record.install_dir.trim().is_empty() && record.tag.is_empty()) {
+            continue;
+        }
+        let cache_dir = install.join("cache");
+        let data_dir = install.join("data");
+        runners.push(RunnerCache {
+            id: id.to_string(),
+            name: match id {
+                "vodka" => "VODKA".to_string(),
+                "larp-amd" => "LarpCity (AMD)".to_string(),
+                _ => "LarpCity (NVIDIA)".to_string(),
+            },
+            install_dir: install.to_string_lossy().to_string(),
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+            cache_shared: inside(&cache_dir, cache),
+            data_dir: data_dir.to_string_lossy().to_string(),
+            data_shared: inside(&data_dir.join(TITLE_ID), &cache.parent().unwrap_or(cache).join("data").join(TITLE_ID)),
+        });
+    }
+
+    CacheReport {
+        path: cache.to_string_lossy().to_string(),
+        bytes: crate::util::dir_size(cache),
+        linked: status(state).linked,
+        sections,
+        runners,
+        note: "Compiled pipelines are keyed by build, so each fork compiles its own set once; everything afterwards loads from this folder. Shader translations, images and the dstorage store are shared directly.".to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn cache_report_cmd(state: State<'_, AppState>) -> CacheReport {
+    cache_report(&state)
 }

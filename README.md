@@ -172,6 +172,12 @@ Three different caches exist and only the first two belong to the launcher:
   GB. Settings → Storage → **NVIDIA shader cache** shows its size and can move it to
   another drive, leaving a junction behind (the cache is regenerable; no saves involved).
 
+Settings → Storage → **Shader & pipeline cache** shows the runner cache every fork writes to,
+its total and per-section sizes with the last write time, and per-runner rows that flag any
+fork whose cache resolves outside it. Compiled pipeline blobs are keyed per build, so the
+first VODKA run compiles its own set even when LarpCity's blobs are present; everything after
+that loads from the shared folder.
+
 ## Crash diagnosis
 
 When a runner exits with a non-zero code and the user did not press Stop, the launcher

@@ -54,6 +54,7 @@ pub fn run() {
             commands::pick_folder,
             driver_cache::driver_cache_info,
             driver_cache::move_driver_cache,
+            shared::cache_report_cmd,
             shared::shared_saves,
             shared::enable_shared_saves,
             commands::install_runner,
