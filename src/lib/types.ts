@@ -47,6 +47,13 @@ export type RunnerView = {
   runtimesReady: boolean;
 };
 
+export type DriverCache = {
+  path: string;
+  bytes: number;
+  target: string;
+  moved: boolean;
+};
+
 export type SharedStatus = {
   available: boolean;
   linked: boolean;

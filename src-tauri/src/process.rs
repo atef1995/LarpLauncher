@@ -194,7 +194,13 @@ pub async fn launch(
                 .iter()
                 .chain(p.env.iter())
                 .any(|row| row.name.eq_ignore_ascii_case(name));
-            if !overridden && path.is_dir() {
+            if overridden {
+                continue;
+            }
+            // Create the folder before pointing the runner at it. A VODKA with
+            // no `cache\` beside it silently falls back to
+            // %LOCALAPPDATA%\larp\cache, which is how the system drive grew.
+            if std::fs::create_dir_all(&path).is_ok() {
                 cmd.env(name, &path);
             }
         }

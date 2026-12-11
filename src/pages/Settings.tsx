@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AlertTriangle, Check, FolderInput, FolderOpen, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorText } from "@/lib/api";
 import { bytes } from "@/lib/format";
-import type { Config, DiskInfo, EnvRow, ForeignInstall, SharedStatus } from "@/lib/types";
+import type { Config, DiskInfo, DriverCache, EnvRow, ForeignInstall, SharedStatus } from "@/lib/types";
 import type { Launcher } from "@/lib/useLauncher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,8 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [importTarget, setImportTarget] = useState<ForeignInstall | null>(null);
   const [importing, setImporting] = useState(false);
   const [shared, setShared] = useState<SharedStatus | null>(null);
+  const [driverCache, setDriverCache] = useState<DriverCache | null>(null);
+  const [movingCache, setMovingCache] = useState(false);
   const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
@@ -45,7 +47,26 @@ export function Settings({ launcher }: { launcher: Launcher }) {
       .sharedSaves()
       .then(setShared)
       .catch(() => setShared(null));
+    api
+      .driverCacheInfo()
+      .then(setDriverCache)
+      .catch(() => setDriverCache(null));
   }, []);
+
+  const moveDriverCache = async () => {
+    const picked = await api.pickFolder();
+    if (!picked) return;
+    setMovingCache(true);
+    try {
+      const report = await api.moveDriverCache(picked);
+      setDriverCache(report);
+      launcher.toast("success", `Shader cache moved to ${report.target}`);
+    } catch (error) {
+      launcher.toast("error", errorText(error));
+    } finally {
+      setMovingCache(false);
+    }
+  };
 
   const linkShared = async () => {
     setSharing(true);
@@ -554,7 +575,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
           <Card>
             <CardHeader className="pb-3">
               <h2 className="text-[15px] font-semibold">About</h2>
-              <p className="text-xs text-muted-foreground">Larp Launcher 0.1.0</p>
+              <p className="text-xs text-muted-foreground">Larp Launcher 0.2.0</p>
             </CardHeader>
             <CardContent className="pt-0">
               <p className="text-xs leading-6 text-muted-foreground">
@@ -771,6 +792,50 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                 Installs are staged next to the runner folder and swapped in only after extraction succeeds, so an
                 interrupted update never leaves a half-written runner.
               </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="flex-row items-start justify-between pb-3">
+              <div>
+                <h2 className="text-[15px] font-semibold">NVIDIA shader cache</h2>
+                <p className="text-xs text-muted-foreground">
+                  The graphics driver's own compiled-shader store — separate from the runner's
+                  pipeline cache, and usually the fastest-growing folder on the system drive.
+                </p>
+              </div>
+              {driverCache && (
+                <Badge variant={driverCache.moved ? "emerald" : "amber"} dot>
+                  {driverCache.moved ? "elsewhere" : "system drive"}
+                </Badge>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-2 pt-0 text-[12.5px] leading-5">
+              {!driverCache ? (
+                <p className="text-muted-foreground">
+                  Not created yet — start a game once, then come back here.
+                </p>
+              ) : (
+                <>
+                  <p className="text-muted-foreground">
+                    <span className="font-medium text-foreground/90">{bytes(driverCache.bytes)}</span>{" "}
+                    at <span className="font-mono text-foreground/80">{driverCache.path}</span>
+                  </p>
+                  {driverCache.moved && (
+                    <p className="text-[11.5px] text-muted-foreground">
+                      Really stored at{" "}
+                      <span className="font-mono text-foreground/80">{driverCache.target}</span>.
+                    </p>
+                  )}
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Moving it leaves a junction behind, so the driver keeps writing there. The
+                    cache is regenerable; no saves are involved. Close the game first.
+                  </p>
+                  <Button loading={movingCache} onClick={() => void moveDriverCache()}>
+                    <FolderInput />
+                    {driverCache.moved ? "Move again…" : "Move to another drive…"}
+                  </Button>
+                </>
+              )}
             </CardContent>
           </Card>
           </TabsContent>

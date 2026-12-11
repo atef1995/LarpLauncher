@@ -3,6 +3,7 @@ import type {
   Bootstrap,
   Config,
   DiskInfo,
+  DriverCache,
   ForeignInstall,
   FrameGenStatus,
   HardwareReply,
@@ -27,6 +28,9 @@ export const api = {
     invoke<void>("install_runner", { id, forceFull, parent }),
 
   installRuntimes: (id: string) => invoke<void>("install_runtimes", { id }),
+
+  driverCacheInfo: () => invoke<DriverCache | null>("driver_cache_info"),
+  moveDriverCache: (target: string) => invoke<DriverCache>("move_driver_cache", { target }),
 
   sharedSaves: () => invoke<SharedStatus>("shared_saves"),
   enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),

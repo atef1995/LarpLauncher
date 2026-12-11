@@ -5,6 +5,7 @@ mod crash;
 mod frame_gen;
 mod hardware;
 mod install;
+mod driver_cache;
 mod migrate;
 mod shared;
 mod process;
@@ -46,6 +47,8 @@ pub fn run() {
             commands::save_settings,
             commands::pick_executable,
             commands::pick_folder,
+            driver_cache::driver_cache_info,
+            driver_cache::move_driver_cache,
             shared::shared_saves,
             shared::enable_shared_saves,
             commands::install_runner,

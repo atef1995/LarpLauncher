@@ -141,6 +141,22 @@ working. To undo it, delete the two junctions (`rmdir` on them removes the link,
 saves) and the backups stay where they are. Pipeline cache entries are build-scoped, so a
 switch between forks may still compile a few shaders of its own; saves are fully shared.
 
+## Where the shader caches end up
+
+Three different caches exist and only the first two belong to the launcher:
+
+- **Runner pipeline cache** — `cache\` beside the runner (`%LOCALAPPDATA%\LarpLauncher\runners\<id>\cache`
+  by default, or LarpCity's folder when you relocate the data folder, or the shared
+  LarpCity cache after linking). VODKA is always started with `LARP_CACHE_DIR` pointing at
+  its own `cache\`, which the launcher creates if needed — without it VODKA silently falls
+  back to `%LOCALAPPDATA%\larp\cache` on the system drive.
+- **VODKA saves** — `LARP_DATA_DIR` points at its `data\`; after linking, `data\7952987A`
+  is a junction to LarpCity's saves.
+- **NVIDIA driver shader cache** — `%LOCALAPPDATA%\NVIDIA\DXCache`, owned by the graphics
+  driver, not by any runner. It stores up to 256 MB blobs and routinely grows to tens of
+  GB. Settings → Storage → **NVIDIA shader cache** shows its size and can move it to
+  another drive, leaving a junction behind (the cache is regenerable; no saves involved).
+
 ## Crash diagnosis
 
 When a runner exits with a non-zero code and the user did not press Stop, the launcher

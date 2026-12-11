@@ -230,7 +230,7 @@ fn remove_link(path: &Path) -> Result<(), String> {
     .map_err(|e| format!("remove {}: {e}", path.display()))
 }
 
-fn junction(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn junction(link: &Path, target: &Path) -> Result<(), String> {
     if link.exists() {
         if same(link, target) {
             return Ok(());
