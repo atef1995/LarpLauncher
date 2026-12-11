@@ -1,0 +1,469 @@
+use serde::Serialize;
+use std::process::Command;
+use std::sync::Mutex;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareInfo {
+    pub gpu: String,
+    /// "nvidia" | "amd" | "intel" | "unknown"
+    pub gpu_vendor: String,
+    pub vram_mb: u64,
+    pub driver: String,
+    pub cpu: String,
+    pub cores: u32,
+    pub threads: u32,
+    pub ram_gb: u64,
+    pub os: String,
+    pub os_build: u32,
+    pub windows11: bool,
+    /// HAGS on/off, when readable.
+    pub hags: Option<bool>,
+    /// True when Windows manages the page file itself.
+    pub page_file_auto: bool,
+    /// Sum of the page files' maximum sizes in MB (0 when automatic/unknown).
+    pub page_file_max_mb: u64,
+    pub detection_note: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RecSetting {
+    /// "options.ini" (read by the launch scripts) or "settings.ini" (the title/layer settings).
+    pub file: String,
+    pub key: String,
+    pub value: String,
+    /// One line explaining the value for the UI.
+    pub why: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Recommendation {
+    pub runner_id: String,
+    pub console_mode: String,
+    /// Written to options.ini; None means "keep the package default".
+    pub stream_budget: Option<u32>,
+    pub headline: String,
+    pub notes: Vec<String>,
+    /// Every value Apply writes, in order.
+    pub settings: Vec<RecSetting>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareReply {
+    pub hardware: HardwareInfo,
+    pub recommendation: Recommendation,
+}
+
+static CACHE: Mutex<Option<HardwareInfo>> = Mutex::new(None);
+
+pub fn detect_cached(force: bool) -> HardwareInfo {
+    if !force {
+        if let Ok(guard) = CACHE.lock() {
+            if let Some(cached) = guard.as_ref() {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = detect();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some(fresh.clone());
+    }
+    fresh
+}
+
+pub fn detect() -> HardwareInfo {
+    let mut info = HardwareInfo {
+        gpu_vendor: "unknown".to_string(),
+        ..Default::default()
+    };
+
+    let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$gpu = Get-CimInstance Win32_VideoController |
+  Where-Object { $_.Name -notmatch 'Microsoft Basic|Remote|Parsec' } |
+  Sort-Object -Property @{Expression={ if ($_.Name -match 'NVIDIA|Radeon|Arc') {0} else {1} }} |
+  Select-Object -First 1
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$os  = Get-CimInstance Win32_OperatingSystem
+$cs  = Get-CimInstance Win32_ComputerSystem
+$ram = $cs.TotalPhysicalMemory
+$pfMax = (Get-CimInstance Win32_PageFileSetting | Measure-Object -Property MaximumSize -Sum).Sum
+$hags = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode
+[pscustomobject]@{
+  gpu = $gpu.Name
+  driver = $gpu.DriverVersion
+  adapterRam = $gpu.AdapterRAM
+  cpu = $cpu.Name
+  cores = $cpu.NumberOfCores
+  threads = $cpu.NumberOfLogicalProcessors
+  os = $os.Caption
+  build = [int]$os.BuildNumber
+  ramBytes = $ram
+  pageFileAuto = $cs.AutomaticManagedPagefile
+  pageFileMaxMb = $pfMax
+  hags = $hags
+} | ConvertTo-Json -Compress
+"#;
+
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    if let Ok(output) = output {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim()) {
+                info.gpu = value["gpu"].as_str().unwrap_or("").trim().to_string();
+                info.driver = value["driver"].as_str().unwrap_or("").to_string();
+                info.cpu = value["cpu"].as_str().unwrap_or("").trim().to_string();
+                info.cores = value["cores"].as_u64().unwrap_or(0) as u32;
+                info.threads = value["threads"].as_u64().unwrap_or(0) as u32;
+                info.os = value["os"].as_str().unwrap_or("").to_string();
+                info.os_build = value["build"].as_u64().unwrap_or(0) as u32;
+                let ram_bytes = value["ramBytes"].as_f64().unwrap_or(0.0);
+                info.ram_gb = (ram_bytes / 1024.0 / 1024.0 / 1024.0).round() as u64;
+                info.windows11 = info.os_build >= 22000;
+                info.page_file_auto = value["pageFileAuto"].as_bool().unwrap_or(false);
+                info.page_file_max_mb = value["pageFileMaxMb"].as_u64().unwrap_or(0);
+                info.hags = match value["hags"].as_u64() {
+                    Some(mode) => Some(mode == 2),
+                    None => None,
+                };
+            }
+        } else {
+            info.detection_note = "WMI query failed".to_string();
+        }
+    } else {
+        info.detection_note = "PowerShell is unavailable".to_string();
+    }
+
+    let name = info.gpu.to_ascii_lowercase();
+    info.gpu_vendor = if name.contains("nvidia") {
+        "nvidia"
+    } else if name.contains("amd") || name.contains("radeon") {
+        "amd"
+    } else if name.contains("intel") || name.contains("arc") {
+        "intel"
+    } else {
+        "unknown"
+    }
+    .to_string();
+
+    info.vram_mb = detect_vram(&info.gpu_vendor);
+    if info.vram_mb == 0 {
+        info.detection_note = "VRAM size could not be read".to_string();
+    }
+    info
+}
+
+fn detect_vram(vendor: &str) -> u64 {
+    // NVIDIA reports the true size; WMI's AdapterRAM is capped at 4 GB.
+    if vendor == "nvidia" {
+        if let Ok(output) = Command::new("nvidia-smi")
+            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                if let Some(first) = text.lines().next() {
+                    if let Ok(mb) = first.trim().parse::<u64>() {
+                        return mb;
+                    }
+                }
+            }
+        }
+    }
+
+    // Every adapter keeps its real memory size here as bytes.
+    let script = r#"
+Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue |
+  ForEach-Object { $_.'HardwareInformation.qwMemorySize' } |
+  Sort-Object -Descending |
+  Select-Object -First 1
+"#;
+    if let Ok(output) = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Ok(bytes) = text.trim().parse::<u64>() {
+            let mb = bytes / 1024 / 1024;
+            if mb > 0 {
+                return mb;
+            }
+        }
+    }
+    0
+}
+
+pub fn recommend(hw: &HardwareInfo) -> Recommendation {
+    let runner_id = match hw.gpu_vendor.as_str() {
+        "amd" => "larp-amd",
+        _ => "larp-nvidia",
+    };
+
+    // Thresholds and budget numbers come from the package's SETTINGS-GUIDE
+    // (measured on an 8 GB RTX 3070): up to ~10 GB stays on series-s, 12 GB is
+    // Series S at 1440p with the default 3977 MB budget, 16 GB+ can run Series X.
+    let (console_mode, stream_budget, headline) = if hw.vram_mb >= 16_000 {
+        ("x", None, "Series X · 1440p or 4K · default stream budget")
+    } else if hw.vram_mb >= 12_000 {
+        ("s", None, "Series S · 1440p · default budget (3977 MB)")
+    } else if hw.vram_mb >= 8_000 {
+        ("s", Some(2_500), "Series S · 1080p/1440p · stream budget 2500 MB")
+    } else if hw.vram_mb >= 6_000 {
+        ("s", Some(2_000), "Series S · 1080p · stream budget 2000 MB")
+    } else if hw.vram_mb > 0 {
+        ("s", Some(1_800), "Series S · 1080p · stream budget 1800 MB")
+    } else {
+        ("s", None, "Series S · safe profile (VRAM unknown)")
+    };
+
+    let mut notes = Vec::new();
+    if hw.gpu_vendor == "amd" {
+        notes.push("AMD card detected: the AMD build is tuned for Radeon; the NVIDIA stable binary is not.".to_string());
+    }
+    if hw.gpu_vendor == "intel" {
+        notes.push("Intel Arc detected: no dedicated build exists, so the NVIDIA stable package is the closest fit.".to_string());
+    }
+    if hw.vram_mb > 0 && hw.vram_mb <= 10_000 {
+        notes.push("Cards up to about 10 GB should use series-s.cmd: series-x.cmd allocates bigger heaps and thrashes a small card.".to_string());
+    }
+    if (8_000..10_000).contains(&hw.vram_mb) {
+        notes.push("On 8 GB: 2000–2500 MB is the safe budget at 1080p, 2500 MB at 1440p. If it still ends with 0x887A0005, drop texture_detail one level.".to_string());
+    }
+    if (12_000..16_000).contains(&hw.vram_mb) {
+        notes.push("12 GB is what Series S is designed for at 1440p with the default budget.".to_string());
+    }
+    if hw.vram_mb >= 16_000 {
+        notes.push("16 GB+ is the only tier where keep_graphics_pipelines is worth turning on.".to_string());
+    }
+    if hw.ram_gb > 0 && hw.ram_gb < 64 {
+        notes.push("Leave keep_graphics_pipelines off below 64 GB RAM: it pushed commit to 31 of 39 GB on a 32 GB machine.".to_string());
+    }
+    if hw.hags == Some(false) {
+        notes.push("HAGS is off. Turn it on in Settings → System → Display → Graphics and reboot; it is one of the four fixes to do before tuning.".to_string());
+    }
+    if !hw.page_file_auto && hw.page_file_max_mb > 0 && hw.ram_gb > 0
+        && hw.page_file_max_mb < hw.ram_gb * 1024
+    {
+        notes.push(format!(
+            "Page file maximum is {} MB on {} GB RAM. The title commits more than RAM; set it to system-managed (or about twice RAM).",
+            hw.page_file_max_mb, hw.ram_gb
+        ));
+    }
+    if hw.gpu_vendor == "nvidia" && hw.vram_mb > 0 && hw.vram_mb <= 12_000 {
+        notes.push("Raise the NVIDIA shader heap before tuning: bin\\larp.exe nv-profile --mb 1024 (8–10 GB) or --mb 2048 (12 GB+), as administrator.".to_string());
+    }
+    if is_rtx20_or_30(&hw.gpu) {
+        notes.push("RTX 20/30: DLSS frame generation needs Streamline plus the unlocker on this card; the layer's MVFG at 2x is the simpler path.".to_string());
+    }
+    if hw.os_build > 0 && hw.os_build < 22_000 {
+        notes.push("Windows 10 detected: the runner needs the D3D12 Agility SDK next to larp.exe. The packaged FULL build ships it.".to_string());
+    }
+    if hw.cores > 0 && hw.cores < 6 {
+        notes.push("Six CPU cores or more is recommended for smooth frame pacing.".to_string());
+    }
+    if hw.vram_mb == 0 {
+        notes.push("VRAM could not be read; the recommendation stays on the safe 1080p profile.".to_string());
+    }
+
+    let mut settings = Vec::new();
+    settings.push(RecSetting {
+        file: "options.ini".into(),
+        key: "frame_rate".into(),
+        value: "60".into(),
+        why: "The guide tunes around a 60 fps cap; the runner reads it from options.ini.".into(),
+    });
+    settings.push(RecSetting {
+        file: "options.ini".into(),
+        key: "stream_budget".into(),
+        value: stream_budget
+            .map(|budget| budget.to_string())
+            .unwrap_or_else(|| "default".to_string()),
+        why: match stream_budget {
+            Some(_) => "Textures streamed within the card's VRAM, from the guide's VRAM table.".into(),
+            None => "Default budget; this tier does not need a lower one.".into(),
+        },
+    });
+
+    let texture_detail = if hw.vram_mb > 0 && hw.vram_mb < 12_000 {
+        "1 level down"
+    } else {
+        "default"
+    };
+    settings.push(RecSetting {
+        file: "settings.ini".into(),
+        key: "texture_detail".into(),
+        value: texture_detail.into(),
+        why: if texture_detail == "default" {
+            "Enough VRAM for the title's own texture detail.".into()
+        } else {
+            "Each level down takes about three quarters off the nearest texture memory.".into()
+        },
+    });
+
+    let upscaler = if hw.gpu_vendor == "amd" { "fsr" } else { "dlss" };
+    settings.push(RecSetting {
+        file: "settings.ini".into(),
+        key: "upscaler".into(),
+        value: upscaler.into(),
+        why: if upscaler == "fsr" {
+            "FSR is the Radeon path the layer supports.".into()
+        } else {
+            "DLSS keeps the render size down while the output stays sharp.".into()
+        },
+    });
+
+    if hw.gpu_vendor == "nvidia" {
+        settings.push(RecSetting {
+            file: "settings.ini".into(),
+            key: "nvapi_cvv".into(),
+            value: "on".into(),
+            why: "Opt-in CPU-visible VRAM; falls back on its own when the driver does not offer it.".into(),
+        });
+    }
+
+    let keep = hw.ram_gb >= 64 && hw.vram_mb >= 16_000;
+    settings.push(RecSetting {
+        file: "settings.ini".into(),
+        key: "keep_graphics_pipelines".into(),
+        value: if keep { "on" } else { "off" }.into(),
+        why: if keep {
+            "64 GB RAM or more: keeping warmed pipelines in RAM pays off.".into()
+        } else {
+            "Below 64 GB RAM it pushes commit to the limit, so pipelines stay on disk.".into()
+        },
+    });
+
+    Recommendation {
+        runner_id: runner_id.to_string(),
+        console_mode: console_mode.to_string(),
+        stream_budget,
+        headline: headline.to_string(),
+        notes,
+        settings,
+    }
+}
+
+pub(crate) fn is_rtx20_or_30(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("rtx 20") || name.contains("rtx 30") || name.contains("rtx20") || name.contains("rtx30")
+}
+
+/// Any RTX card: the unlocker is needed for DLSS-G on 20/30 and lifts the
+/// multiplier above 2x on 40/50.
+pub(crate) fn is_rtx(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["rtx 20", "rtx 30", "rtx 40", "rtx 50", "rtx20", "rtx30", "rtx40", "rtx50"]
+        .iter()
+        .any(|marker| name.contains(marker))
+        || name.contains("rtx")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hw(vendor: &str, vram: u64) -> HardwareInfo {
+        HardwareInfo {
+            gpu_vendor: vendor.to_string(),
+            vram_mb: vram,
+            os_build: 22631,
+            ram_gb: 32,
+            cores: 8,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn vram_tiers_pick_the_documented_profiles() {
+        assert_eq!(recommend(&hw("nvidia", 24_000)).console_mode, "x");
+        assert_eq!(recommend(&hw("nvidia", 16_000)).console_mode, "x");
+        assert_eq!(recommend(&hw("nvidia", 12_000)).console_mode, "s");
+        assert_eq!(recommend(&hw("nvidia", 8_000)).console_mode, "s");
+        assert_eq!(recommend(&hw("nvidia", 0)).console_mode, "s");
+    }
+
+    #[test]
+    fn vendor_selects_the_runner() {
+        assert_eq!(recommend(&hw("nvidia", 8000)).runner_id, "larp-nvidia");
+        assert_eq!(recommend(&hw("amd", 16000)).runner_id, "larp-amd");
+        assert_eq!(recommend(&hw("intel", 8000)).runner_id, "larp-nvidia");
+    }
+
+    #[test]
+    fn windows_10_is_called_out() {
+        let mut machine = hw("nvidia", 8000);
+        machine.os_build = 19045;
+        assert!(recommend(&machine).notes.iter().any(|n| n.contains("Windows 10")));
+    }
+
+    fn setting<'a>(rec: &'a Recommendation, key: &str) -> &'a RecSetting {
+        rec.settings
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap_or_else(|| panic!("missing setting {key}"))
+    }
+
+    #[test]
+    fn apply_covers_every_gpu_setting_not_only_the_budget() {
+        let rec = recommend(&hw("nvidia", 8000));
+        assert_eq!(setting(&rec, "frame_rate").value, "60");
+        assert_eq!(setting(&rec, "stream_budget").value, "2500");
+        assert_eq!(setting(&rec, "texture_detail").value, "1 level down");
+        assert_eq!(setting(&rec, "upscaler").value, "dlss");
+        assert_eq!(setting(&rec, "nvapi_cvv").value, "on");
+        assert_eq!(setting(&rec, "keep_graphics_pipelines").value, "off");
+
+        let amd = recommend(&hw("amd", 8000));
+        assert_eq!(setting(&amd, "upscaler").value, "fsr");
+        assert!(amd.settings.iter().all(|item| item.key != "nvapi_cvv"));
+    }
+
+    #[test]
+    fn large_tiers_keep_defaults_and_enable_pipelines_only_with_enough_ram() {
+        let mut big = hw("nvidia", 16_000);
+        big.ram_gb = 32;
+        let rec = recommend(&big);
+        assert_eq!(setting(&rec, "stream_budget").value, "default");
+        assert_eq!(setting(&rec, "texture_detail").value, "default");
+        assert_eq!(setting(&rec, "keep_graphics_pipelines").value, "off");
+
+        let mut huge = hw("nvidia", 24_000);
+        huge.ram_gb = 64;
+        assert_eq!(
+            setting(&recommend(&huge), "keep_graphics_pipelines").value,
+            "on"
+        );
+    }
+
+    #[test]
+    fn every_setting_names_a_real_file() {
+        for tier in [0, 6_000, 8_000, 12_000, 16_000, 24_000] {
+            let rec = recommend(&hw("nvidia", tier));
+            assert!(rec
+                .settings
+                .iter()
+                .all(|item| item.file == "options.ini" || item.file == "settings.ini"));
+        }
+    }
+}

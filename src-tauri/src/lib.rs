@@ -1,0 +1,73 @@
+mod catalog;
+mod commands;
+mod config;
+mod crash;
+mod frame_gen;
+mod hardware;
+mod install;
+mod migrate;
+mod process;
+mod runner_settings;
+mod state;
+mod storage;
+mod util;
+
+use tauri::Manager;
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .setup(|app| {
+            let state = state::AppState::init()
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            // A crash or power loss mid-install leaves staging folders behind.
+            // Removing them on start keeps the runner list honest.
+            if let Ok(entries) = std::fs::read_dir(state.runners_dir()) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.ends_with(".staging") || name.contains(".old-") {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
+                }
+            }
+            state.launcher_log("launcher started");
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
+            commands::save_settings,
+            commands::pick_executable,
+            commands::pick_folder,
+            commands::install_runner,
+            commands::cancel_install,
+            commands::launch_runner,
+            commands::stop_runner,
+            commands::uninstall_runner,
+            commands::check_updates,
+            commands::open_folder,
+            commands::read_logs,
+            commands::runner_disk,
+            commands::hardware_info,
+            commands::apply_recommendation,
+            runner_settings::read_runner_settings,
+            runner_settings::write_runner_settings,
+            frame_gen::frame_gen_status,
+            frame_gen::enable_frame_generation,
+            frame_gen::disable_frame_generation,
+            commands::clear_cache,
+            commands::disk_info,
+            commands::move_data_folder,
+            migrate::scan_installs,
+            migrate::inspect_install,
+            migrate::import_install,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

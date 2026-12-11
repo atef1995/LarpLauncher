@@ -1,0 +1,101 @@
+[
+  {
+    "id": "larp-nvidia",
+    "name": "LarpCity (NVIDIA)",
+    "tagline": "Stable Windows build with the full runtime package",
+    "repo": "larpcity/larp",
+    "kind": "release_zip",
+    "assetInclude": "windows-nvidia-FULL|windows-FULL",
+    "assetExclude": "amd,linux",
+    "updateInclude": "windows-nvidia-UPDATE|windows-UPDATE",
+    "stripRoot": true,
+    "launch": {
+      "exe": "series-x.cmd",
+      "exeX": "series-x.cmd",
+      "exeS": "series-s.cmd",
+      "args": ""
+    },
+    "preserve": [
+      "data",
+      "mods",
+      "cache",
+      "game-dir.txt",
+      "settings.ini",
+      "options.ini",
+      "controls.ini",
+      "menu_style.ini"
+    ],
+    "accent": "cyan",
+    "sizeHint": "~133 MB",
+    "note": "Writes game-dir.txt for you, so configure.cmd is optional."
+  },
+  {
+    "id": "larp-amd",
+    "name": "LarpCity (AMD)",
+    "tagline": "Radeon-tuned build maintained by the larp-amd project",
+    "repo": "iceboerg00/larp-amd",
+    "kind": "release_zip",
+    "assetInclude": "larp-amd",
+    "assetExclude": "linux,update",
+    "stripRoot": true,
+    "launch": {
+      "exe": "series-x.cmd",
+      "exeX": "series-x.cmd",
+      "exeS": "series-s.cmd",
+      "args": ""
+    },
+    "preserve": [
+      "data",
+      "mods",
+      "cache",
+      "game-dir.txt",
+      "settings.ini",
+      "options.ini",
+      "controls.ini",
+      "menu_style.ini"
+    ],
+    "accent": "amber",
+    "sizeHint": "~127 MB",
+    "note": "AMD-only build. NVIDIA users should stay on the stable channel."
+  },
+  {
+    "id": "revictory",
+    "name": "ReVIctory",
+    "tagline": "Single-binary runner with its own settings slate",
+    "repo": "ReTerryDavis/ReVIctory",
+    "kind": "release_asset",
+    "assetInclude": "victory.exe",
+    "assetExclude": ".pdb",
+    "stripRoot": false,
+    "launch": {
+      "exe": "victory.exe",
+      "args": "run \"{game_exe}\" --execute"
+    },
+    "preserve": [],
+    "accent": "violet",
+    "sizeHint": "~117 MB",
+    "note": "On Windows 10 the D3D12 Agility runtime must sit in D3D12\\ next to victory.exe."
+  },
+  {
+    "id": "revictory-src",
+    "name": "ReVIctory (source)",
+    "tagline": "Compiled from git on this machine",
+    "repo": "ReTerryDavis/ReVIctory",
+    "kind": "source",
+    "gitUrl": "https://github.com/ReTerryDavis/ReVIctory.git",
+    "buildCommands": [
+      "cargo build --release"
+    ],
+    "builtExe": "target/release/victory.exe",
+    "assetInclude": "",
+    "assetExclude": "",
+    "launch": {
+      "exe": "target/release/victory.exe",
+      "args": "run \"{game_exe}\" --execute"
+    },
+    "preserve": [],
+    "accent": "emerald",
+    "sizeHint": "needs Rust",
+    "note": "Requires Git and the Rust MSVC toolchain."
+  }
+]

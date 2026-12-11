@@ -1,0 +1,262 @@
+use crate::catalog::RunnerProfile;
+use crate::config::Config;
+use crate::state::AppState;
+use crate::util;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn process_alive(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()),
+        Err(_) => false,
+    }
+}
+
+fn is_script(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+        .unwrap_or(false)
+}
+
+pub async fn launch(
+    app: &AppHandle,
+    st: &AppState,
+    p: &RunnerProfile,
+    cfg: &Config,
+) -> Result<u32, String> {
+    if let Some(pid) = st.pid_of(&p.id) {
+        if process_alive(pid) {
+            return Err(format!("{} is already running (PID {pid}).", p.name));
+        }
+        st.set_pid(&p.id, None);
+    }
+    if st.is_busy(&p.id) {
+        return Err("Wait for the current install/build to finish first.".to_string());
+    }
+
+    let dir = st.install_dir(&p.id);
+    let entry = p.entry_point(&cfg.console_mode).to_string();
+    if entry.is_empty() {
+        return Err(format!("{} has no entry point configured.", p.name));
+    }
+    let exe = dir.join(&entry);
+    if !exe.exists() {
+        return Err(format!(
+            "{} is not installed yet ({} is missing). Click Install first.",
+            p.name, entry
+        ));
+    }
+    if !cfg.game_dir.is_empty() && !Path::new(&cfg.game_dir).is_dir() {
+        return Err(format!("Game folder not found: {}", cfg.game_dir));
+    }
+    if !cfg.game_exe.is_empty() && !Path::new(&cfg.game_exe).is_file() {
+        return Err(format!("Game executable not found: {}", cfg.game_exe));
+    }
+
+    // Packages like larp read their game folder from game-dir.txt. Writing it here
+    // means the user never has to run configure.cmd.
+    if is_script(&exe) && !cfg.game_dir.is_empty() {
+        let marker = dir.join("game-dir.txt");
+        let value = cfg.game_dir.trim_end_matches(['\\', '/']);
+        // A normal text file: UTF-8, no BOM, one line. larp reads the first line.
+        if let Err(e) = std::fs::write(&marker, format!("{value}\r\n")) {
+            st.emit_log(app, &p.id, &format!("Could not write game-dir.txt: {e}"), "launcher");
+        }
+    }
+
+    let mut template = p.launch.args.clone();
+    template = template
+        .replace("{game_exe}", &cfg.game_exe)
+        .replace("{game_dir}", &cfg.game_dir);
+    if !cfg.extra_args.trim().is_empty() {
+        template.push(' ');
+        template.push_str(&cfg.extra_args);
+    }
+    let args = util::split_args(&template);
+
+    let script = is_script(&exe);
+    let mut cmd = if script {
+        let mut c = Command::new("cmd.exe");
+        c.arg("/C").arg(&exe);
+        c
+    } else {
+        Command::new(&exe)
+    };
+
+    let log_path = st.logs_dir().join(format!("game-{}.log", p.id));
+    if let Some(parent) = log_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    // Redirect straight to a file. A pipe would let a slow UI reader block the
+    // game's own logging threads once the small pipe buffer fills up.
+    let out = std::fs::File::create(&log_path).map_err(|e| format!("create log: {e}"))?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+
+    cmd.args(&args)
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .creation_flags(CREATE_NO_WINDOW);
+
+    for row in &p.env {
+        cmd.env(&row.name, &row.value);
+    }
+    for row in &cfg.env_overrides {
+        cmd.env(&row.name, &row.value);
+    }
+    if !cfg.game_dir.is_empty() {
+        cmd.env("LARP_GAME_DIR", &cfg.game_dir);
+    }
+
+    st.emit_log(app, &p.id, &format!("Starting {}", exe.display()), "launcher");
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start {}: {e}", exe.display()))?;
+    let pid = child.id().ok_or("The runner did not report a process id.")?;
+    let launched_at = std::time::SystemTime::now();
+
+    st.set_pid(&p.id, Some(pid));
+    st.announce(app, &p.id, "running");
+    st.emit_log(app, &p.id, &format!("Runner started (PID {pid})."), "launcher");
+    st.launcher_log(&format!("launch {} pid={pid} entry={entry}", p.id));
+
+    let app = app.clone();
+    let id = p.id.clone();
+    let runner_name = p.name.clone();
+    tokio::spawn(async move {
+        let mut position: u64 = 0;
+        let mut carry = String::new();
+        loop {
+            tokio::select! {
+                status = child.wait() => {
+                    tail(&app, &id, &log_path, &mut position, &mut carry, true);
+                    let code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+                    if let Some(st) = app.try_state::<AppState>() {
+                        st.set_pid(&id, None);
+                        st.emit_log(
+                            &app,
+                            &id,
+                            &format!("Runner exited with code {code} (0x{:08X}).", code as u32),
+                            "launcher",
+                        );
+                        // A deliberate Stop is not a crash.
+                        if code != 0 && !st.take_stopped(&id) {
+                            // The package writes the game's real output to logs\play.log.
+                            // Ignore a stale file from an earlier run: it would report
+                            // yesterday's failure against today's exit code.
+                            let package_log = st.install_dir(&id).join("logs").join("play.log");
+                            let fresh = std::fs::metadata(&package_log)
+                                .and_then(|meta| meta.modified())
+                                .map(|modified| {
+                                    modified
+                                        + Duration::from_secs(5)
+                                        >= launched_at
+                                })
+                                .unwrap_or(false);
+                            let mut log_tail = if fresh {
+                                crate::crash::read_tail(&package_log, 120)
+                            } else {
+                                Vec::new()
+                            };
+                            if log_tail.is_empty() {
+                                log_tail = crate::crash::read_tail(&log_path, 120);
+                            }
+                            let mut report = crate::crash::analyze(&id, &runner_name, code as i64, log_tail);
+                            if let Some(path) = crate::crash::write_report(&st, &mut report) {
+                                report.report_path = path;
+                            }
+                            st.launcher_log(&format!(
+                                "crash id={id} code={} title={}",
+                                report.code_hex, report.title
+                            ));
+                            st.emit_log(&app, &id, &format!("Crash: {}", report.title), "launcher");
+                            let _ = app.emit("crash", report);
+                        }
+                        st.announce(&app, &id, "idle");
+                    }
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(140)) => {
+                    tail(&app, &id, &log_path, &mut position, &mut carry, false);
+                }
+            }
+        }
+    });
+
+    Ok(pid)
+}
+
+fn tail(
+    app: &AppHandle,
+    id: &str,
+    path: &Path,
+    position: &mut u64,
+    carry: &mut String,
+    flush: bool,
+) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return;
+    };
+    if file.seek(SeekFrom::Start(*position)).is_err() {
+        return;
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() || buf.is_empty() {
+        return;
+    }
+    *position += buf.len() as u64;
+    carry.push_str(&String::from_utf8_lossy(&buf));
+
+    let mut lines: Vec<String> = Vec::new();
+    while let Some(idx) = carry.find('\n') {
+        let line: String = carry.drain(..=idx).collect();
+        let trimmed = line.trim_end().to_string();
+        if !trimmed.is_empty() {
+            lines.push(trimmed);
+        }
+    }
+    if flush && !carry.trim().is_empty() {
+        lines.push(carry.trim().to_string());
+        carry.clear();
+    }
+    if lines.is_empty() {
+        return;
+    }
+    if let Some(st) = app.try_state::<AppState>() {
+        for line in lines {
+            st.emit_log(app, id, &line, "game");
+        }
+    }
+}
+
+pub fn stop(st: &AppState, id: &str) -> Result<(), String> {
+    let pid = st.pid_of(id).ok_or("The runner is not running.")?;
+    st.mark_stopped(id);
+    kill_tree(pid);
+    st.set_pid(id, None);
+    Ok(())
+}

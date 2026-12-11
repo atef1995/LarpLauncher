@@ -1,0 +1,106 @@
+import { ChevronRight, House, Layers, Play, Settings } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { shortPath } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
+
+export type Page = "home" | "runners" | "settings";
+
+const items: Array<{ id: Page; label: string; icon: typeof House }> = [
+  { id: "home", label: "Home", icon: House },
+  { id: "runners", label: "Runners", icon: Layers },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+export function Sidebar({
+  page,
+  onNavigate,
+  gameDir,
+  installed,
+  total,
+  updates,
+}: {
+  page: Page;
+  onNavigate: (page: Page) => void;
+  gameDir: string;
+  installed: number;
+  total: number;
+  updates: number;
+}) {
+  return (
+    <aside className="flex w-[232px] shrink-0 flex-col border-r border-border bg-card/60 px-3 py-4">
+      <div className="mb-6 flex items-center gap-2.5 px-2">
+        <div className="grid size-9 place-items-center rounded-lg bg-gradient-to-br from-primary/25 to-violet/20 ring-1 ring-inset ring-white/10">
+          <Play className="size-4 fill-primary text-primary" />
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold tracking-tight">Larp Launcher</div>
+          <div className="text-[11px] text-muted-foreground">v0.1.0</div>
+        </div>
+      </div>
+
+      <nav className="flex flex-col gap-1" aria-label="Main">
+        {items.map((item) => {
+          const active = page === item.id;
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Icon className={cn("size-4", active && "text-primary")} />
+              {item.label}
+              {item.id === "runners" && updates > 0 && (
+                <Badge className="ml-auto px-1.5 py-0 text-[10.5px]" variant="default">
+                  {updates}
+                </Badge>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="mt-auto space-y-3">
+        <div className="rounded-lg border border-border bg-card/70 p-3">
+          <div className="flex items-center justify-between text-[10.5px] uppercase tracking-wide text-muted-foreground">
+            <span>Runners</span>
+            <span className="text-foreground/80">
+              {installed}/{total}
+            </span>
+          </div>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/5">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-primary to-emerald transition-[width] duration-300"
+              style={{ width: `${total ? (installed / total) * 100 : 0}%` }}
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate("settings")}
+          className="flex w-full items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className={cn("size-1.5 shrink-0 rounded-full", gameDir ? "bg-emerald" : "bg-amber")} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10.5px] uppercase tracking-wide text-muted-foreground">
+              {gameDir ? "Game folder" : "Game not set"}
+            </span>
+            <span className="block truncate text-[11.5px] text-foreground/80" title={gameDir || undefined}>
+              {gameDir ? shortPath(gameDir, 26) : "Choose it in Settings"}
+            </span>
+          </span>
+          <ChevronRight className="size-3.5 text-muted-foreground" />
+        </button>
+      </div>
+    </aside>
+  );
+}

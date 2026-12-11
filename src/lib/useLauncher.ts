@@ -1,0 +1,398 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { toast as sonner } from "sonner";
+import { api, errorText } from "./api";
+import { bytes } from "./format";
+import type {
+  Bootstrap,
+  CrashReport,
+  DiskInfo,
+  HardwareReply,
+  LogEntry,
+  LogLine,
+  MoveProgress,
+  MoveReport,
+  ProgressEvent,
+  SettingsPatch,
+  StatusEvent,
+  UpdateInfo,
+} from "./types";
+
+const MAX_LINES = 1500;
+
+export type ToastKind = "success" | "error" | "info";
+
+export function useLauncher() {
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [logs, setLogs] = useState<Record<string, LogEntry[]>>({});
+  const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
+  const [updates, setUpdates] = useState<Record<string, UpdateInfo>>({});
+  const [checking, setChecking] = useState(false);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const [crash, setCrash] = useState<CrashReport | null>(null);
+  const [hardware, setHardware] = useState<HardwareReply | null>(null);
+  const [disk, setDisk] = useState<DiskInfo | null>(null);
+  const [moving, setMoving] = useState<MoveProgress | null>(null);
+
+  const refreshTimer = useRef<number | null>(null);
+  const autoChecked = useRef(false);
+
+  const toast = useCallback((kind: ToastKind, text: string) => {
+    if (kind === "error") sonner.error(text);
+    else if (kind === "success") sonner.success(text);
+    else sonner.info(text);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.bootstrap();
+      setBoot(next);
+      setFatal(null);
+      return next;
+    } catch (error) {
+      setFatal(errorText(error));
+      return null;
+    }
+  }, []);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      void refresh();
+    }, 160);
+  }, [refresh]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const pending: Array<Promise<UnlistenFn>> = [];
+
+    pending.push(
+      listen<LogLine>("log", (event) => {
+        const { runnerId, line, stream } = event.payload;
+        setLogs((current) => {
+          const list = current[runnerId] ?? [];
+          const entry: LogEntry = { line, stream, at: Date.now() };
+          const next =
+            list.length >= MAX_LINES ? list.slice(list.length - MAX_LINES + 1) : list.slice();
+          next.push(entry);
+          return { ...current, [runnerId]: next };
+        });
+      }),
+    );
+
+    pending.push(
+      listen<ProgressEvent>("progress", (event) => {
+        setProgress((current) => ({ ...current, [event.payload.runnerId]: event.payload }));
+      }),
+    );
+
+    pending.push(
+      listen<StatusEvent>("runner-status", (event) => {
+        const { runnerId, state } = event.payload;
+        if (state === "idle" || state === "error") {
+          setProgress((current) => {
+            if (!(runnerId in current)) return current;
+            const next = { ...current };
+            delete next[runnerId];
+            return next;
+          });
+        }
+        scheduleRefresh();
+      }),
+    );
+
+    pending.push(
+      listen<CrashReport>("crash", (event) => {
+        setCrash(event.payload);
+      }),
+    );
+
+    pending.push(
+      listen<MoveProgress>("move-progress", (event) => {
+        setMoving(event.payload);
+      }),
+    );
+
+    return () => {
+      for (const item of pending) {
+        item.then((off) => off()).catch(() => undefined);
+      }
+    };
+  }, [scheduleRefresh]);
+
+  const saveSettings = useCallback(
+    async (patch: SettingsPatch) => {
+      try {
+        const config = await api.saveSettings(patch);
+        setBoot((current) => (current ? { ...current, config } : current));
+        return config;
+      } catch (error) {
+        toast("error", errorText(error));
+        return null;
+      }
+    },
+    [toast],
+  );
+
+  /// Saves the hardware-recommended console/GPU runner and writes every
+  /// recommended ini value. Shared by Home and Settings so both act alike.
+  const applyRecommendation = useCallback(async () => {
+    const reply = hardware;
+    if (!reply) return null;
+    const rec = reply.recommendation;
+    const gpu = rec.runnerId === "larp-amd" ? "amd" : "nvidia";
+
+    const saved = await saveSettings({
+      consoleMode: rec.consoleMode as "off" | "x" | "s",
+      gpu,
+      selectedRunner: rec.runnerId,
+    });
+    if (!saved) return null;
+
+    if (!boot?.runners.find((item) => item.id === rec.runnerId)?.installed) {
+      toast("info", "Profile saved. Install the runner, then apply again to write the ini settings.");
+      return saved;
+    }
+
+    try {
+      const changes = await api.applyRecommendation(rec.runnerId);
+      toast(
+        "success",
+        changes.length > 0
+          ? `Recommended setup applied: ${changes.join(", ")}.`
+          : "Setup already matched the recommendation.",
+      );
+    } catch (error) {
+      toast("error", errorText(error));
+    }
+    return saved;
+  }, [hardware, boot, saveSettings, toast]);
+
+  const install = useCallback(
+    async (id: string, forceFull = false) => {
+      try {
+        await api.install(id, forceFull);
+        toast("success", forceFull ? "Reinstalled." : "Install finished.");
+      } catch (error) {
+        const message = errorText(error);
+        if (!message.toLowerCase().includes("cancelled")) toast("error", message);
+      } finally {
+        setProgress((current) => {
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+        await refresh();
+      }
+    },
+    [refresh, toast],
+  );
+
+  const cancelInstall = useCallback(
+    async (id: string) => {
+      try {
+        await api.cancelInstall(id);
+        toast("info", "Cancelling…");
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [toast],
+  );
+
+  const launch = useCallback(
+    async (id: string) => {
+      try {
+        await api.launch(id);
+        scheduleRefresh();
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [scheduleRefresh, toast],
+  );
+
+  const stop = useCallback(
+    async (id: string) => {
+      try {
+        await api.stop(id);
+        scheduleRefresh();
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [scheduleRefresh, toast],
+  );
+
+  const uninstall = useCallback(
+    async (id: string) => {
+      try {
+        await api.uninstall(id);
+        toast("info", "Runner removed.");
+        await refresh();
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [refresh, toast],
+  );
+
+  const checkUpdates = useCallback(
+    async (silent = false) => {
+      setChecking(true);
+      try {
+        const list = await api.checkUpdates();
+        const map: Record<string, UpdateInfo> = {};
+        for (const item of list) map[item.id] = item;
+        setUpdates(map);
+        const available = list.filter((item) => item.hasUpdate).length;
+        if (!silent) {
+          toast(
+            available > 0 ? "info" : "success",
+            available > 0
+              ? `${available} update${available === 1 ? "" : "s"} available.`
+              : "Everything is up to date.",
+          );
+        }
+        const failure = list.find((item) => item.error);
+        if (failure?.error && !silent) toast("error", failure.error);
+      } catch (error) {
+        if (!silent) toast("error", errorText(error));
+      } finally {
+        setChecking(false);
+      }
+    },
+    [toast],
+  );
+
+  const clearLog = useCallback((id: string) => {
+    setLogs((current) => ({ ...current, [id]: [] }));
+  }, []);
+
+  const refreshHardware = useCallback(
+    async (force = false) => {
+      try {
+        setHardware(await api.hardwareInfo(force));
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [toast],
+  );
+
+  const clearCache = useCallback(
+    async (id: string) => {
+      try {
+        const freed = await api.clearCache(id);
+        toast("success", `Shader cache cleared (${bytes(freed)} freed).`);
+        return true;
+      } catch (error) {
+        toast("error", errorText(error));
+        return false;
+      }
+    },
+    [toast],
+  );
+
+  const dismissCrash = useCallback(() => setCrash(null), []);
+
+  const refreshDisk = useCallback(
+    async (path?: string) => {
+      const target = path ?? boot?.paths.dataRoot;
+      if (!target) return null;
+      try {
+        const info = await api.diskInfo(target);
+        setDisk(info);
+        return info;
+      } catch (error) {
+        toast("error", errorText(error));
+        return null;
+      }
+    },
+    [boot?.paths.dataRoot, toast],
+  );
+
+  const moveDataFolder = useCallback(
+    async (target: string): Promise<MoveReport | null> => {
+      setMoving({ done: 0, total: 0 });
+      try {
+        const report = await api.moveDataFolder(target);
+        await refresh();
+        await refreshDisk(report.to);
+        toast("success", `Moved ${bytes(report.movedBytes)} to ${report.to}.`);
+        return report;
+      } catch (error) {
+        toast("error", errorText(error));
+        return null;
+      } finally {
+        setMoving(null);
+      }
+    },
+    [refresh, refreshDisk, toast],
+  );
+
+  const seedLog = useCallback((id: string, lines: string[]) => {
+    setLogs((current) => {
+      if ((current[id]?.length ?? 0) > 0) return current;
+      return {
+        ...current,
+        [id]: lines.map((line) => ({ line, stream: "launcher", at: Date.now() })),
+      };
+    });
+  }, []);
+
+  // One automatic update check per session, when the user allows it.
+  useEffect(() => {
+    if (!boot || autoChecked.current) return;
+    autoChecked.current = true;
+    if (boot.config.autoCheckUpdates) void checkUpdates(true);
+  }, [boot, checkUpdates]);
+
+  // Detect the hardware once; Settings can force a refresh.
+  useEffect(() => {
+    if (!boot || hardware) return;
+    void refreshHardware(false);
+  }, [boot, hardware, refreshHardware]);
+
+  // Free space on the data drive, for the low-space warning.
+  useEffect(() => {
+    if (!boot || disk) return;
+    void refreshDisk();
+  }, [boot, disk, refreshDisk]);
+
+  return {
+    boot,
+    fatal,
+    logs,
+    progress,
+    updates,
+    checking,
+    crash,
+    hardware,
+    disk,
+    moving,
+    refresh,
+    saveSettings,
+    applyRecommendation,
+    install,
+    cancelInstall,
+    launch,
+    stop,
+    uninstall,
+    checkUpdates,
+    clearLog,
+    seedLog,
+    toast,
+    refreshHardware,
+    refreshDisk,
+    moveDataFolder,
+    clearCache,
+    dismissCrash,
+  };
+}
+
+export type Launcher = ReturnType<typeof useLauncher>;

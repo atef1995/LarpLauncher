@@ -1,0 +1,198 @@
+export type EnvRow = { name: string; value: string };
+
+export type Config = {
+  gameDir: string;
+  gameExe: string;
+  consoleMode: "x" | "s" | "off";
+  gpu: "nvidia" | "amd";
+  autoCheckUpdates: boolean;
+  envOverrides: EnvRow[];
+  extraArgs: string;
+  selectedRunner: string;
+  /** Empty = %LOCALAPPDATA%\LarpLauncher. */
+  dataRoot: string;
+  reducedMotion: boolean;
+};
+
+export type SettingsPatch = Partial<Config>;
+
+export type RunnerKind = "release_zip" | "release_asset" | "source";
+
+export type RunnerView = {
+  id: string;
+  name: string;
+  tagline: string;
+  repo: string;
+  kind: RunnerKind;
+  accent: "cyan" | "amber" | "violet" | "emerald" | string;
+  note: string;
+  sizeHint: string;
+  installed: boolean;
+  tag: string;
+  installedAt: string;
+  state: string;
+  error: string | null;
+  running: boolean;
+  busy: boolean;
+  entry: string;
+  exePath: string;
+  installDir: string;
+  /** "release" | "overlay" | "source" | "adopted" (used in place). */
+  source: string;
+};
+
+export type PathsView = { root: string; dataRoot: string; runners: string; logs: string };
+
+export type Bootstrap = {
+  config: Config;
+  runners: RunnerView[];
+  paths: PathsView;
+};
+
+export type UpdateInfo = {
+  id: string;
+  latestTag: string | null;
+  hasUpdate: boolean;
+  error: string | null;
+};
+
+export type LogLine = { runnerId: string; line: string; stream: "launcher" | "cmd" | "game" | string };
+
+export type ProgressEvent = {
+  runnerId: string;
+  phase: string;
+  received: number;
+  total: number;
+};
+
+export type StatusEvent = { runnerId: string; state: string; error: string | null };
+
+export type LogEntry = { line: string; stream: string; at: number };
+
+export type HardwareInfo = {
+  gpu: string;
+  gpuVendor: "nvidia" | "amd" | "intel" | "unknown" | string;
+  vramMb: number;
+  driver: string;
+  cpu: string;
+  cores: number;
+  threads: number;
+  ramGb: number;
+  os: string;
+  osBuild: number;
+  windows11: boolean;
+  hags: boolean | null;
+  pageFileAuto: boolean;
+  pageFileMaxMb: number;
+  detectionNote: string;
+};
+
+export type RecSetting = {
+  file: string;
+  key: string;
+  value: string;
+  why: string;
+};
+
+export type Recommendation = {
+  runnerId: string;
+  consoleMode: "x" | "s" | string;
+  streamBudget: number | null;
+  headline: string;
+  notes: string[];
+  settings: RecSetting[];
+};
+
+export type HardwareReply = {
+  hardware: HardwareInfo;
+  recommendation: Recommendation;
+};
+
+export type CrashReport = {
+  runnerId: string;
+  runnerName: string;
+  code: number;
+  codeHex: string;
+  title: string;
+  summary: string;
+  causes: string[];
+  actions: string[];
+  logTail: string[];
+  at: string;
+  reportPath: string;
+};
+
+export type SettingRow = {
+  section: string;
+  key: string;
+  value: string;
+  values: string[];
+  help: string;
+};
+
+export type RunnerSettings = {
+  optionsPath: string;
+  settingsPath: string;
+  options: SettingRow[];
+  picture: SettingRow[];
+  layer: SettingRow[];
+  hasSettings: boolean;
+};
+
+export type SettingPatch = { file: string; key: string; value: string };
+
+export type FrameGenStatus = {
+  eligible: boolean;
+  enabled: boolean;
+  reason: string;
+  streamline: boolean;
+  unlocker: boolean;
+  launcherHooks: boolean;
+  upscaler: string;
+  frameGenerator: string;
+  frameGeneration: string;
+  script: string | null;
+  revertScript: string | null;
+  canEnable: boolean;
+  canRevert: boolean;
+};
+
+export type ForeignInstall = {
+  path: string;
+  runnerId: string;
+  runnerName: string;
+  entry: string;
+  version: string;
+  sizeBytes: number;
+  cacheBytes: number;
+  fileCount: number;
+  hasData: boolean;
+  hasMods: boolean;
+  alreadyInstalled: boolean;
+  activeDir: string;
+  inUseElsewhere: boolean;
+  activeIsManaged: boolean;
+};
+
+export type DiskInfo = {
+  path: string;
+  exists: boolean;
+  writable: boolean;
+  totalBytes: number;
+  freeBytes: number;
+  driveType: "fixed" | "removable" | "network" | "cdrom" | "unknown" | string;
+  mediaType: "ssd" | "hdd" | "unknown" | string;
+  warnings: string[];
+  lowSpace: boolean;
+  dataSizeBytes: number;
+  enoughSpace: boolean;
+};
+
+export type MoveReport = {
+  from: string;
+  to: string;
+  movedBytes: number;
+  freeBytes: number;
+};
+
+export type MoveProgress = { done: number; total: number };
