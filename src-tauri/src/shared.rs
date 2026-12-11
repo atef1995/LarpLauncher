@@ -62,6 +62,10 @@ fn larp_dir(state: &AppState) -> Option<PathBuf> {
     installed_dir(state, &["larp-nvidia", "larp-amd"])
 }
 
+fn windows_larp() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("larp"))
+}
+
 fn vodka_dir(state: &AppState) -> Option<PathBuf> {
     let profiles = catalog::profiles();
     if !profiles.iter().any(|p| p.id == "vodka") {
@@ -96,15 +100,25 @@ pub fn status(state: &AppState) -> SharedStatus {
             ..Default::default()
         };
     };
+    let global_linked = windows_larp()
+        .map(|root| {
+            is_junction_to(&root.join("cache"), &canonical.join("cache"))
+                && is_junction_to(
+                    &root.join("data").join(TITLE_ID),
+                    &canonical.join("data").join(TITLE_ID),
+                )
+        })
+        .unwrap_or(true);
     let linked = is_junction_to(&vodka.join("data").join(TITLE_ID), &canonical.join("data").join(TITLE_ID))
-        && is_junction_to(&vodka.join("cache"), &canonical.join("cache"));
+        && is_junction_to(&vodka.join("cache"), &canonical.join("cache"))
+        && global_linked;
     SharedStatus {
         available: true,
         linked,
         canonical: canonical.to_string_lossy().to_string(),
         detail: if linked {
             format!(
-                "VODKA reads and writes LarpCity's saves ({TITLE_ID}) and shader cache; its own settings.ini stays local."
+                "VODKA — including its own launcher — reads and writes LarpCity's saves ({TITLE_ID}) and shader cache; per-fork settings stay local."
             )
         } else {
             "Link VODKA's data and cache folders to LarpCity's so both runners share saves and shader cache.".to_string()
@@ -342,6 +356,27 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
         remove_link(&vodka_cache)?;
     }
     junction(&vodka_cache, &canonical_cache)?;
+
+    // VODKA's own launcher (and every other fork started outside this app)
+    // defaults to %LOCALAPPDATA%\larp, so redirect that root too.
+    if let Some(root) = windows_larp() {
+        let global_cache = root.join("cache");
+        if global_cache.is_dir() && !is_junction_to(&global_cache, &canonical_cache) {
+            copy_missing(&global_cache, &canonical_cache)?;
+            remove_link(&global_cache)?;
+        }
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        junction(&global_cache, &canonical_cache)?;
+
+        let global_data = root.join("data");
+        let global_saves = global_data.join(TITLE_ID);
+        if global_saves.is_dir() && !is_junction_to(&global_saves, &canonical_saves) {
+            merge_saves(&global_data, &canonical_data)?;
+            remove_link(&global_saves)?;
+        }
+        std::fs::create_dir_all(&global_data).map_err(|e| e.to_string())?;
+        junction(&global_saves, &canonical_saves)?;
+    }
 
     let mut report = status(state);
     report.backup = backup_root.to_string_lossy().to_string();

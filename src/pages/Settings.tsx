@@ -614,11 +614,13 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               ) : shared.linked ? (
                 <>
                   <p className="text-muted-foreground">
-                    Both runners use{" "}
+                    Both runners — and VODKA's own launcher through{" "}
+                    <span className="font-mono text-foreground/90">%LOCALAPPDATA%\larp</span> — use{" "}
                     <span className="font-mono text-foreground/90">{shared.canonical}\data</span>{" "}
                     and{" "}
                     <span className="font-mono text-foreground/90">{shared.canonical}\cache</span>.
-                    Switching runners keeps your progress and the compiled shaders. A snapshot
+                    Compiled pipeline blobs are keyed per build, so each fork still compiles its
+                    own set once; afterwards both load from this folder. A snapshot
                     of the saves is taken before each launch (the last five are kept), and only
                     one runner can run at a time while they share the store.
                   </p>
