@@ -28,6 +28,8 @@ pub struct Config {
     pub selected_runner: String,
     /// Where runners/downloads live. Empty = %LOCALAPPDATA%\LarpLauncher.
     pub data_root: String,
+    /// Remembered parent folder for custom installs. Empty = the data folder.
+    pub install_parent: String,
     /// Disable the small UI transitions (accessibility).
     pub reduced_motion: bool,
 }
@@ -44,6 +46,7 @@ impl Default for Config {
             extra_args: String::new(),
             selected_runner: String::new(),
             data_root: String::new(),
+            install_parent: String::new(),
             reduced_motion: false,
         }
     }

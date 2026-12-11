@@ -12,6 +12,19 @@ pub enum Kind {
     Source,
 }
 
+/// A downloader shipped inside the install that fetches the runner's optional
+/// DLLs (D3D12 Agility, DLSS, Streamline, SDL3, ...).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RuntimesSpec {
+    /// Script path relative to the install folder.
+    pub script: String,
+    /// Comma-separated components passed to it.
+    pub components: String,
+    /// Files that must exist for a launch to be sensible.
+    pub requires: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LaunchSpec {
@@ -54,6 +67,9 @@ pub struct RunnerProfile {
     /// Recommended environment for this runner.
     #[serde(default)]
     pub env: Vec<EnvRow>,
+    /// Optional runtime downloader (VODKA and friends).
+    #[serde(default)]
+    pub runtimes: RuntimesSpec,
     /// Shown in the UI as a short note (e.g. Windows 10 requirements).
     #[serde(default)]
     pub note: String,

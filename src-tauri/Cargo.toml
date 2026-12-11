@@ -1,6 +1,6 @@
 [package]
 name = "larp-launcher"
-version = "0.1.0"
+version = "0.2.0"
 description = "Larp Launcher - a fast, self-healing runner launcher"
 authors = ["Larp Launcher"]
 license = "GPL-3.0-only"

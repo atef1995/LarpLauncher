@@ -87,9 +87,10 @@ export function Runners({ launcher }: { launcher: Launcher }) {
               onSelect={() => selectRunner(runner.id, runner.name)}
               onSettings={() => setSettingsFor({ id: runner.id, name: runner.name })}
               onFrameGen={() => setFrameGenFor({ id: runner.id, name: runner.name })}
+              onRuntimes={() => void launcher.installRuntimes(runner.id)}
               onPlay={() => void launcher.launch(runner.id)}
               onStop={() => void launcher.stop(runner.id)}
-              onInstall={(force) => void launcher.install(runner.id, force)}
+              onInstall={(force) => void launcher.startInstall(runner.id, force)}
               onCancel={() => void launcher.cancelInstall(runner.id)}
               onOpenFolder={() => openFolder("install", runner.id)}
               onShowLogs={() => setActiveId(runner.id)}

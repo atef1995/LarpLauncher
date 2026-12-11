@@ -173,9 +173,9 @@ export function useLauncher() {
   }, [hardware, boot, saveSettings, toast]);
 
   const install = useCallback(
-    async (id: string, forceFull = false) => {
+    async (id: string, forceFull = false, parent?: string) => {
       try {
-        await api.install(id, forceFull);
+        await api.install(id, forceFull, parent);
         toast("success", forceFull ? "Reinstalled." : "Install finished.");
       } catch (error) {
         const message = errorText(error);
@@ -191,6 +191,40 @@ export function useLauncher() {
     },
     [refresh, toast],
   );
+
+  const installRuntimes = useCallback(
+    async (id: string) => {
+      toast("info", "Fetching runtimes — progress is in the console.");
+      try {
+        await api.installRuntimes(id);
+        toast("success", "Runtimes installed.");
+      } catch (error) {
+        const message = errorText(error);
+        if (!message.toLowerCase().includes("cancelled")) toast("error", message);
+      } finally {
+        await refresh();
+      }
+    },
+    [refresh, toast],
+  );
+
+  // A fresh install asks where it should live; updates and reinstalls stay in
+  // the folder the runner already uses.
+  const [installPrompt, setInstallPrompt] = useState<{ id: string; forceFull: boolean } | null>(
+    null,
+  );
+  const startInstall = useCallback(
+    (id: string, forceFull = false) => {
+      const runner = boot?.runners.find((item) => item.id === id);
+      if (runner?.installed) {
+        void install(id, forceFull);
+      } else {
+        setInstallPrompt({ id, forceFull });
+      }
+    },
+    [boot, install],
+  );
+  const closeInstall = useCallback(() => setInstallPrompt(null), []);
 
   const cancelInstall = useCallback(
     async (id: string) => {
@@ -379,6 +413,10 @@ export function useLauncher() {
     saveSettings,
     applyRecommendation,
     install,
+    installRuntimes,
+    installPrompt,
+    startInstall,
+    closeInstall,
     cancelInstall,
     launch,
     stop,

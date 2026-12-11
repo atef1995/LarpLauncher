@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Play } from "lucide-react";
 import { Sidebar, type Page } from "@/components/Sidebar";
 import { CrashDialog } from "@/components/CrashDialog";
+import { InstallDialog } from "@/components/InstallDialog";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ export default function App() {
             {page === "settings" && <Settings launcher={launcher} />}
           </main>
           <Toaster />
+          <InstallDialog launcher={launcher} />
           {launcher.crash && (
             <CrashDialog
               report={launcher.crash}

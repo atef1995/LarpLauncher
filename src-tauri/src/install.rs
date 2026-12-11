@@ -111,12 +111,27 @@ pub async fn run_install(
     app: &AppHandle,
     st: &AppState,
     p: &RunnerProfile,
+    install: &Path,
     force_full: bool,
     cancel: CancellationToken,
 ) -> Result<(), String> {
     match p.kind {
-        Kind::Source => install_source(app, st, p, &cancel).await,
-        _ => install_release(app, st, p, force_full, &cancel).await,
+        Kind::Source => install_source(app, st, p, install, &cancel).await,
+        _ => install_release(app, st, p, install, force_full, &cancel).await,
+    }
+}
+
+/// Where the archive and its extraction scratch space go. Default installs keep
+/// using the shared downloads folder; a custom folder gets its own so the
+/// multi-GB temp never lands on the system drive by surprise.
+fn scratch_dir(st: &AppState, install: &Path) -> std::path::PathBuf {
+    if install.starts_with(st.runners_dir()) {
+        st.downloads_dir()
+    } else {
+        install
+            .parent()
+            .unwrap_or(install)
+            .join(".larp-downloads")
     }
 }
 
@@ -124,6 +139,7 @@ async fn install_release(
     app: &AppHandle,
     st: &AppState,
     p: &RunnerProfile,
+    install: &Path,
     force_full: bool,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
@@ -134,7 +150,7 @@ async fn install_release(
     }
 
     let record = st.record(&p.id);
-    let install = st.install_dir(&p.id);
+    let install = install.to_path_buf();
     let can_overlay = !force_full
         && !record.tag.is_empty()
         && install.is_dir()
@@ -170,7 +186,10 @@ async fn install_release(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    let download = st.downloads_dir().join(format!("{}-{safe_tag}.download", p.id));
+    let downloads = scratch_dir(st, &install);
+    std::fs::create_dir_all(&downloads)
+        .map_err(|e| format!("create {}: {e}", downloads.display()))?;
+    let download = downloads.join(format!("{}-{safe_tag}.download", p.id));
 
     download_asset(app, st, p, &asset, &download, cancel).await?;
     check_cancel(cancel)?;
@@ -180,7 +199,10 @@ async fn install_release(
     if overlay {
         st.announce(app, &p.id, "updating");
         st.emit_log(app, &p.id, "Applying the overlay update (saves and cache are kept)…", "launcher");
-        let temp = st.runners_dir().join(format!("{}.overlay", p.id));
+        let temp = install
+            .parent()
+            .unwrap_or(&install)
+            .join(format!(".{}.overlay", p.id));
         let _ = std::fs::remove_dir_all(&temp);
         util::extract_zip(&download, &temp)?;
         if p.strip_root {
@@ -192,7 +214,7 @@ async fn install_release(
     } else if is_zip {
         st.announce(app, &p.id, "installing");
         st.emit_log(app, &p.id, "Extracting the package…", "launcher");
-        stage_and_swap(st, p, &download)?;
+        stage_and_swap(p, &download, &install)?;
     } else {
         st.announce(app, &p.id, "installing");
         let target = install.join(&p.launch.exe);
@@ -210,14 +232,25 @@ async fn install_release(
         ));
     }
 
+    let custom = install != st.runners_dir().join(&p.id);
     st.set_record(
         &p.id,
         RunnerRecord {
             tag: tag.clone(),
             installed_at: util::now_iso(),
-            source: if overlay { "overlay".into() } else { "release".into() },
+            source: if overlay {
+                "overlay".into()
+            } else if custom {
+                "custom".into()
+            } else {
+                "release".into()
+            },
             exe_rel: p.launch.exe.clone(),
-            install_dir: String::new(),
+            install_dir: if custom {
+                util::clean_windows_path(&install).to_string_lossy().to_string()
+            } else {
+                String::new()
+            },
         },
     )?;
     let _ = std::fs::remove_file(&download);
@@ -342,9 +375,9 @@ async fn download_once(
 
 /// Full install: extract to a sibling staging folder, then swap it in.
 /// The old installation is only deleted after the new one is in place.
-fn stage_and_swap(st: &AppState, p: &RunnerProfile, archive: &Path) -> Result<(), String> {
-    let install = st.install_dir(&p.id);
-    let staging = st.runners_dir().join(format!("{}.staging", p.id));
+fn stage_and_swap(p: &RunnerProfile, archive: &Path, install: &Path) -> Result<(), String> {
+    let parent = install.parent().unwrap_or(install);
+    let staging = parent.join(format!(".{}.staging", p.id));
     let _ = std::fs::remove_dir_all(&staging);
     util::extract_zip(archive, &staging)?;
     if p.strip_root {
@@ -360,10 +393,10 @@ fn stage_and_swap(st: &AppState, p: &RunnerProfile, archive: &Path) -> Result<()
     }
 
     let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
-    let backup = st.runners_dir().join(format!("{}.old-{stamp}", p.id));
+    let backup = parent.join(format!(".{}.old-{stamp}", p.id));
 
     if install.exists() {
-        util::move_dir(&install, &backup)?;
+        util::move_dir(install, &backup)?;
         for name in &p.preserve {
             let old = backup.join(name);
             if old.exists() {
@@ -426,20 +459,21 @@ async fn install_source(
     app: &AppHandle,
     st: &AppState,
     p: &RunnerProfile,
+    install: &Path,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     if p.git_url.is_empty() {
         return Err("This runner has no git URL configured.".to_string());
     }
-    run_streaming(app, st, &p.id, &["git".into(), "--version".into()], &st.root, cancel)
+    run_streaming(app, st, &p.id, &["git".into(), "--version".into()], &st.root, cancel, &[])
         .await
         .map_err(|_| "Git is required to build from source but was not found in PATH.".to_string())?;
 
-    let dir = st.install_dir(&p.id);
+    let dir = install.to_path_buf();
     if dir.join(".git").is_dir() {
         st.emit_log(app, &p.id, "Updating the source checkout…", "launcher");
-        run_streaming(app, st, &p.id, &git("fetch", &["--all", "--prune", "--tags"]), &dir, cancel).await?;
-        run_streaming(app, st, &p.id, &git("reset", &["--hard", "FETCH_HEAD"]), &dir, cancel).await?;
+        run_streaming(app, st, &p.id, &git("fetch", &["--all", "--prune", "--tags"]), &dir, cancel, &[]).await?;
+        run_streaming(app, st, &p.id, &git("reset", &["--hard", "FETCH_HEAD"]), &dir, cancel, &[]).await?;
     } else {
         if dir.exists() {
             // A half-finished clone from an interrupted run.
@@ -461,6 +495,7 @@ async fn install_source(
             ],
             &st.runners_dir(),
             cancel,
+            &[],
         )
         .await?;
     }
@@ -469,7 +504,7 @@ async fn install_source(
     for command in &p.build_commands {
         let argv = util::split_args(command);
         st.emit_log(app, &p.id, &format!("Building: {command}"), "launcher");
-        run_streaming(app, st, &p.id, &argv, &dir, cancel).await?;
+        run_streaming(app, st, &p.id, &argv, &dir, cancel, &[]).await?;
     }
 
     let built = dir.join(&p.built_exe);
@@ -483,6 +518,7 @@ async fn install_source(
     let tag = capture(&["git".into(), "rev-parse".into(), "--short".into(), "HEAD".into()], &dir)
         .await
         .unwrap_or_else(|| "source".to_string());
+    let custom = dir != st.runners_dir().join(&p.id);
     st.set_record(
         &p.id,
         RunnerRecord {
@@ -490,7 +526,11 @@ async fn install_source(
             installed_at: util::now_iso(),
             source: "source".into(),
             exe_rel: p.built_exe.clone(),
-            install_dir: String::new(),
+            install_dir: if custom {
+                util::clean_windows_path(&dir).to_string_lossy().to_string()
+            } else {
+                String::new()
+            },
         },
     )?;
     st.emit_log(app, &p.id, &format!("Built {tag}."), "launcher");
@@ -503,13 +543,14 @@ fn git(verb: &str, args: &[&str]) -> Vec<String> {
     out
 }
 
-async fn run_streaming(
+pub(crate) async fn run_streaming(
     app: &AppHandle,
     st: &AppState,
     id: &str,
     argv: &[String],
     cwd: &Path,
     cancel: &CancellationToken,
+    envs: &[(String, String)],
 ) -> Result<(), String> {
     if argv.is_empty() {
         return Ok(());
@@ -523,6 +564,9 @@ async fn run_streaming(
         .stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
+    for (name, value) in envs {
+        cmd.env(name, value);
+    }
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);

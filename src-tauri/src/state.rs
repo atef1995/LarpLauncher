@@ -31,6 +31,13 @@ pub struct StatusEvent {
     pub error: Option<String>,
 }
 
+/// Pointer that tells a fresh start where the launcher's data folder went.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Location {
+    pub root: String,
+}
+
 #[derive(Default, Clone)]
 pub struct Runtime {
     /// idle | installing | updating | building | running | error
@@ -60,30 +67,85 @@ impl AppState {
             .map_err(|_| "LOCALAPPDATA is not set".to_string())?;
         let root = base.join("LarpLauncher");
 
-        let config_path = root.join("config.json");
-        // A write interrupted between temp and rename leaves config.tmp behind;
-        // it is complete because the temp is fsynced before the rename.
+        // Everything (config, state, logs, runners, downloads) lives under the
+        // data folder. A small pointer in AppData tells a fresh start where that
+        // is; without one we fall back to the legacy layout (AppData root) or the
+        // dataRoot recorded in an older config.
+        let pointer = load_json::<Location>(&root.join("location.json"))
+            .map(|location| crate::util::clean_windows_path(Path::new(location.root.trim())))
+            .filter(|path| path.is_dir());
+        let legacy_config = load_json::<Config>(&root.join("config.json"))
+            .or_else(|| load_json::<Config>(&root.join("config.json").with_extension("tmp")));
+
+        let data_root = match &pointer {
+            Some(path) => path.clone(),
+            None => match legacy_config.as_ref() {
+                Some(config) if !config.data_root.trim().is_empty() => crate::util::clean_windows_path(
+                    Path::new(config.data_root.trim()),
+                ),
+                _ => root.clone(),
+            },
+        };
+
+        let config_path = data_root.join("config.json");
         let config = load_json::<Config>(&config_path)
             .or_else(|| load_json::<Config>(&config_path.with_extension("tmp")))
+            .or(legacy_config)
             .unwrap_or_default();
-        let data_root = if config.data_root.trim().is_empty() {
-            root.clone()
-        } else {
-            PathBuf::from(config.data_root.trim())
-        };
-        let data_root = crate::util::clean_windows_path(&data_root);
 
         for dir in [
             root.clone(),
-            root.join("logs"),
             data_root.clone(),
+            data_root.join("logs"),
             data_root.join("runners"),
             data_root.join("downloads"),
         ] {
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         }
-        let records: HashMap<String, RunnerRecord> =
-            load_json(&root.join("state.json")).unwrap_or_default();
+        let records: HashMap<String, RunnerRecord> = load_json(&data_root.join("state.json"))
+            .or_else(|| load_json(&root.join("state.json")))
+            .unwrap_or_default();
+
+        // A folder moved by an older build holds only runners/downloads. Bring
+        // the settings, records and logs over once and write the pointer.
+        if data_root != root {
+            let config_path = data_root.join("config.json");
+            if !config_path.exists() {
+                if let Ok(json) = serde_json::to_vec_pretty(&config) {
+                    let _ = crate::util::atomic_write(&config_path, &json);
+                }
+            }
+            let records_path = data_root.join("state.json");
+            if !records_path.exists() {
+                if let Ok(json) = std::fs::read(root.join("state.json")) {
+                    if crate::util::atomic_write(&records_path, &json).is_ok() {
+                        let _ = std::fs::remove_file(root.join("state.json"));
+                    }
+                }
+            }
+            let logs_empty = std::fs::read_dir(data_root.join("logs"))
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(true);
+            if logs_empty {
+                if let Ok(entries) = std::fs::read_dir(root.join("logs")) {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::rename(
+                            entry.path(),
+                            data_root.join("logs").join(entry.file_name()),
+                        );
+                    }
+                }
+            }
+            let pointer = root.join("location.json");
+            if !pointer.exists() {
+                let location = Location {
+                    root: data_root.to_string_lossy().to_string(),
+                };
+                if let Ok(json) = serde_json::to_vec_pretty(&location) {
+                    let _ = crate::util::atomic_write(&pointer, &json);
+                }
+            }
+        }
 
         let client = reqwest::Client::builder()
             .user_agent(concat!("LarpLauncher/", env!("CARGO_PKG_VERSION")))
@@ -122,7 +184,11 @@ impl AppState {
         self.data_root().join("downloads")
     }
     pub fn logs_dir(&self) -> PathBuf {
-        self.root.join("logs")
+        self.data_root().join("logs")
+    }
+    /// Where the pointer to a relocated data folder lives (always in AppData).
+    pub fn location_path(&self) -> PathBuf {
+        self.root.join("location.json")
     }
     pub fn install_dir(&self, id: &str) -> PathBuf {
         let custom = self.record(id).install_dir;
@@ -143,7 +209,7 @@ impl AppState {
     pub fn save_config(&self) -> Result<(), String> {
         let cfg = self.config_snapshot();
         let json = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
-        crate::util::atomic_write(&self.root.join("config.json"), &json)
+        crate::util::atomic_write(&self.data_root().join("config.json"), &json)
             .map_err(|e| format!("save config: {e}"))
     }
 
@@ -164,7 +230,7 @@ impl AppState {
             let map = self.records.lock().map_err(|_| "state lock poisoned".to_string())?;
             serde_json::to_vec_pretty(&*map).map_err(|e| e.to_string())?
         };
-        crate::util::atomic_write(&self.root.join("state.json"), &json)
+        crate::util::atomic_write(&self.data_root().join("state.json"), &json)
             .map_err(|e| format!("save state: {e}"))
     }
 
@@ -177,7 +243,7 @@ impl AppState {
             let map = self.records.lock().map_err(|_| "state lock poisoned".to_string())?;
             serde_json::to_vec_pretty(&*map).map_err(|e| e.to_string())?
         };
-        crate::util::atomic_write(&self.root.join("state.json"), &json)
+        crate::util::atomic_write(&self.data_root().join("state.json"), &json)
             .map_err(|e| format!("save state: {e}"))
     }
 

@@ -223,28 +223,36 @@ fn is_writable(path: &Path) -> bool {
 }
 
 pub fn data_size(from: &Path) -> u64 {
-    util::dir_size(&from.join("runners")) + util::dir_size(&from.join("downloads"))
+    let mut total = 0;
+    for sub in ["runners", "downloads", "logs"] {
+        total += util::dir_size(&from.join(sub));
+    }
+    for file in ["config.json", "state.json"] {
+        total += fs::metadata(from.join(file)).map(|meta| meta.len()).unwrap_or(0);
+    }
+    total
 }
 
-/// Moves `runners/` and `downloads/` into `to`, rolling back on any failure.
-/// Same-volume moves are renames; cross-volume moves copy with progress.
+/// Moves the whole data folder into `to` — runners/, downloads/, logs/ and the
+/// config/state files — rolling back on any failure. Same-volume moves are
+/// renames; cross-volume moves copy with progress.
 pub fn move_data(
     from: &Path,
     to: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, String> {
     let total = data_size(from);
-    fs::create_dir_all(to.join("runners"))
-        .map_err(|e| format!("create {}: {e}", to.join("runners").display()))?;
-    fs::create_dir_all(to.join("downloads"))
-        .map_err(|e| format!("create {}: {e}", to.join("downloads").display()))?;
+    for sub in ["runners", "downloads", "logs"] {
+        fs::create_dir_all(to.join(sub))
+            .map_err(|e| format!("create {}: {e}", to.join(sub).display()))?;
+    }
 
     let mut done: u64 = 0;
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut last_emit = Instant::now();
 
     let outcome = (|| -> Result<(), String> {
-        for sub in ["runners", "downloads"] {
+        for sub in ["runners", "downloads", "logs"] {
             let source_dir = from.join(sub);
             if !source_dir.is_dir() {
                 continue;
@@ -282,6 +290,30 @@ pub fn move_data(
                         progress(done, total);
                         moved.push((src, dst));
                     }
+                }
+            }
+        }
+        // The config and the install records travel with the data folder.
+        for name in ["config.json", "state.json"] {
+            let src = from.join(name);
+            if !src.is_file() {
+                continue;
+            }
+            let dst = to.join(name);
+            if dst.exists() {
+                return Err(format!("{} already exists in the target folder.", dst.display()));
+            }
+            match fs::rename(&src, &dst) {
+                Ok(()) => {
+                    done += fs::metadata(&dst).map(|meta| meta.len()).unwrap_or(0);
+                    progress(done, total);
+                    moved.push((src, dst));
+                }
+                Err(_) => {
+                    copy_entry(&src, &dst, &mut done, total, &mut |_, _| {})?;
+                    fs::remove_file(&src).map_err(|e| format!("remove {}: {e}", src.display()))?;
+                    progress(done, total);
+                    moved.push((src, dst));
                 }
             }
         }

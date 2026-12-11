@@ -76,6 +76,7 @@ export function RunnerCard({
   onSelect,
   onSettings,
   onFrameGen,
+  onRuntimes,
   onPlay,
   onStop,
   onInstall,
@@ -95,6 +96,8 @@ export function RunnerCard({
   onSelect: () => void;
   onSettings: () => void;
   onFrameGen: () => void;
+  /** Fetch the runner's optional DLLs (D3D12/SDL3/...); only some profiles ship it. */
+  onRuntimes: () => void;
   onPlay: () => void;
   onStop: () => void;
   onInstall: (forceFull: boolean) => void;
@@ -172,6 +175,12 @@ export function RunnerCard({
                   Settings…
                 </DropdownMenuItem>
               )}
+              {runner.installed && runner.runtimes && !busy && !runner.running && (
+                <DropdownMenuItem onSelect={onRuntimes}>
+                  <Download />
+                  {runner.runtimesReady ? "Reinstall runtimes" : "Install runtimes"}
+                </DropdownMenuItem>
+              )}
               {runner.installed && (
                 <DropdownMenuItem onSelect={onFrameGen}>
                   <Sparkles />
@@ -217,6 +226,12 @@ export function RunnerCard({
         {adopted && <span className="text-primary/80">· in place</span>}
         {runner.sizeHint && <span>· {runner.sizeHint}</span>}
       </div>
+
+      {runner.installed && runner.runtimes && !runner.runtimesReady && (
+        <p className="relative mt-2 text-[11.5px] leading-5 text-amber">
+          Runtimes missing — install them from this card's menu before playing.
+        </p>
+      )}
 
       {runner.note && !runner.error && (
         <p className="relative mt-2 line-clamp-2 text-[11.5px] leading-5 text-muted-foreground">

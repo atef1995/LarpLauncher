@@ -10,6 +10,7 @@ import type {
   RunnerSettings,
   SettingPatch,
   SettingsPatch,
+  SharedStatus,
   UpdateInfo,
 } from "./types";
 
@@ -22,8 +23,13 @@ export const api = {
   pickExecutable: () => invoke<string | null>("pick_executable"),
   pickFolder: () => invoke<string | null>("pick_folder"),
 
-  install: (id: string, forceFull = false) =>
-    invoke<void>("install_runner", { id, forceFull }),
+  install: (id: string, forceFull = false, parent?: string) =>
+    invoke<void>("install_runner", { id, forceFull, parent }),
+
+  installRuntimes: (id: string) => invoke<void>("install_runtimes", { id }),
+
+  sharedSaves: () => invoke<SharedStatus>("shared_saves"),
+  enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),
 
   cancelInstall: (id: string) => invoke<void>("cancel_install", { id }),
 

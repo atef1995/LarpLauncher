@@ -6,6 +6,7 @@ mod frame_gen;
 mod hardware;
 mod install;
 mod migrate;
+mod shared;
 mod process;
 mod runner_settings;
 mod state;
@@ -45,7 +46,10 @@ pub fn run() {
             commands::save_settings,
             commands::pick_executable,
             commands::pick_folder,
+            shared::shared_saves,
+            shared::enable_shared_saves,
             commands::install_runner,
+            commands::install_runtimes,
             commands::cancel_install,
             commands::launch_runner,
             commands::stop_runner,

@@ -244,20 +244,20 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
                     Play
                   </Button>
                 ) : (
-                  <Button size="lg" className="w-full" onClick={() => void launcher.install(selected.id)}>
+                  <Button size="lg" className="w-full" onClick={() => void launcher.startInstall(selected.id)}>
                     <Download />
                     {selected.kind === "source" ? "Build & install" : "Install"}
                   </Button>
                 )}
 
                 {selected.installed && !selected.running && updates[selected.id]?.hasUpdate && (
-                  <Button variant="secondary" className="w-full" onClick={() => void launcher.install(selected.id)}>
+                  <Button variant="secondary" className="w-full" onClick={() => void launcher.startInstall(selected.id)}>
                     <Download />
                     Update to {updates[selected.id]?.latestTag}
                   </Button>
                 )}
                 {selected.installed && !selected.running && !updates[selected.id]?.hasUpdate && (
-                  <Button variant="secondary" className="w-full" onClick={() => void launcher.install(selected.id, true)}>
+                  <Button variant="secondary" className="w-full" onClick={() => void launcher.startInstall(selected.id, true)}>
                     <RefreshCw />
                     Reinstall
                   </Button>

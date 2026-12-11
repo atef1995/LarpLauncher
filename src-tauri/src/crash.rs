@@ -26,6 +26,16 @@ fn push_unique(list: &mut Vec<String>, value: impl Into<String>) {
     }
 }
 
+/// True when one line contains every needle. Tokens from different lines must
+/// never be combined: a "shader-replace" line plus an unrelated "error" line is
+/// not a shader compile failure, and advising a cache wipe for it is noise.
+fn any_line(lines: &[String], needles: &[&str]) -> bool {
+    lines.iter().any(|line| {
+        let lower = line.to_ascii_lowercase();
+        needles.iter().all(|needle| lower.contains(needle))
+    })
+}
+
 struct Diagnosis {
     title: &'static str,
     summary: &'static str,
@@ -220,14 +230,18 @@ pub fn analyze(
     if lower.contains("device_hung") || lower.contains("device hung") {
         push_unique(&mut causes, "The log shows DXGI_ERROR_DEVICE_HUNG");
     }
+    let shader_compile = any_line(&log_tail, &["shader", "compile"])
+        || any_line(&log_tail, &["pipeline", "error"])
+        || any_line(&log_tail, &["pipeline", "fail"])
+        || any_line(&log_tail, &["permutation", "error"]);
     let has_cache_action = actions
         .iter()
         .any(|action| action.to_ascii_lowercase().contains("cache"));
-    if !has_cache_action
-        && lower.contains("shader")
-        && (lower.contains("fail") || lower.contains("error"))
-    {
-        push_unique(&mut actions, "Clear the shader cache only because the log shows a shader compile error");
+    if !has_cache_action && shader_compile {
+        push_unique(
+            &mut actions,
+            "Clear the shader cache only because the log shows a shader compile error",
+        );
     }
     if lower.contains("commit headroom") {
         push_unique(&mut causes, "Windows commit headroom is low (page file too small)");
@@ -249,12 +263,12 @@ pub fn analyze(
         push_unique(&mut causes, "The base frame time is too slow for frame generation");
         push_unique(&mut actions, "Lower the frame-generation multiplier to 2x or turn it off");
     }
-    if lower.contains("shader heap") || lower.contains("nv-profile") {
+    if any_line(&log_tail, &["shader heap"]) {
         if !actions.iter().any(|action| action.to_ascii_lowercase().contains("shader heap")) {
             push_unique(&mut actions, "Raise the NVIDIA shader heap with bin\\larp.exe nv-profile --mb 1024 or 2048");
         }
     }
-    if lower.contains("out of memory") || lower.contains("out_of_memory") || lower.contains("oom") {
+    if lower.contains("out of memory") || lower.contains("out_of_memory") {
         push_unique(&mut causes, "The log reports running out of memory");
         push_unique(&mut actions, "Close other apps and use the Series S profile");
     }
@@ -266,13 +280,36 @@ pub fn analyze(
         push_unique(&mut causes, "options.ini contains an option the build does not accept");
         push_unique(&mut actions, "Remove the invalid line from options.ini in the runner folder");
     }
-    if lower.contains("0x65") || lower.contains("sm 0x65") {
+    if lower.contains("sm 0x65") || lower.contains("shader model 0x65") {
         push_unique(&mut causes, "The runner needs the D3D12 Agility SDK (shown as SM 0x65)");
         push_unique(&mut actions, "Reinstall the FULL package so the D3D12 folder is restored");
     }
-    if lower.contains("shader") && (lower.contains("fail") || lower.contains("error") || lower.contains("invalid")) {
+    if shader_compile {
         push_unique(&mut causes, "Shader/pipeline compilation failed");
         push_unique(&mut actions, "Clear the shader cache and let it rebuild");
+    }
+    if any_line(&log_tail, &["d3d12serializeversionedrootsignature"]) {
+        push_unique(
+            &mut causes,
+            "The title's D3D12 root signature failed to serialize — the D3D12 Agility runtime is missing or mismatched",
+        );
+        push_unique(
+            &mut actions,
+            "Install the runner's runtimes (VODKA: card menu → Install runtimes), then launch again",
+        );
+    }
+    if any_line(&log_tail, &["sdl3.dll not loaded"]) || any_line(&log_tail, &["sdl3", "could not be found"]) {
+        push_unique(
+            &mut causes,
+            "SDL3.dll is missing, so pads fall back to XInput and the runtime may fail later",
+        );
+        push_unique(
+            &mut actions,
+            "Run the runner's runtime download (VODKA: card menu → Install runtimes) to fetch SDL3",
+        );
+    }
+    if any_line(&log_tail, &["refused dll"]) {
+        push_unique(&mut causes, "A host DLL was refused by the runner's policy");
     }
     if lower.contains("access is denied") || lower.contains("permission denied") {
         push_unique(&mut causes, "A file was locked or access was denied");
@@ -414,6 +451,26 @@ mod tests {
         assert!(report.causes.iter().any(|c| c.contains("DXGI_ERROR_DEVICE_REMOVED")));
         assert!(report.causes.iter().any(|c| c.contains("options.ini")));
         assert!(report.actions.iter().any(|a| a.contains("options.ini")));
+    }
+
+    #[test]
+    fn a_root_signature_failure_does_not_blame_a_shader_cache() {
+        let tail = vec![
+            "INFO larp_gpu::shader_replace: shader replacements: folder read refused=0".to_string(),
+            "title: Unexpected internal Failure: D3D12SerializeVersionedRootSignature(&desc, &pRootSignatureBlob, nullptr)".to_string(),
+            "WARN larp_hle::modules::gameinput: host pads: SDL3.dll not loaded from B:\\Vodka\\SDL3.dll (The specified module could not be found.)".to_string(),
+        ];
+        let report = analyze("vodka", "VODKA", 0xE06D_7363u32 as i64, tail);
+        assert!(report.causes.iter().any(|c| c.contains("root signature")));
+        assert!(report.actions.iter().any(|a| a.contains("Install runtimes")));
+        assert!(!report
+            .actions
+            .iter()
+            .any(|a| a.to_lowercase().contains("clear the shader cache")));
+        assert!(!report
+            .causes
+            .iter()
+            .any(|c| c.contains("Shader/pipeline compilation failed")));
     }
 
     #[test]

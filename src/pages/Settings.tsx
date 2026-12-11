@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AlertTriangle, Check, FolderInput, FolderOpen, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorText } from "@/lib/api";
 import { bytes } from "@/lib/format";
-import type { Config, DiskInfo, EnvRow, ForeignInstall } from "@/lib/types";
+import type { Config, DiskInfo, EnvRow, ForeignInstall, SharedStatus } from "@/lib/types";
 import type { Launcher } from "@/lib/useLauncher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,11 +31,38 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [moveTarget, setMoveTarget] = useState<string | null>(null);
   const [targetDisk, setTargetDisk] = useState<DiskInfo | null>(null);
   const [probing, setProbing] = useState(false);
+  const [autosaving, setAutosaving] = useState(false);
   const [installs, setInstalls] = useState<ForeignInstall[] | null>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importTarget, setImportTarget] = useState<ForeignInstall | null>(null);
   const [importing, setImporting] = useState(false);
+  const [shared, setShared] = useState<SharedStatus | null>(null);
+  const [sharing, setSharing] = useState(false);
+
+  useEffect(() => {
+    api
+      .sharedSaves()
+      .then(setShared)
+      .catch(() => setShared(null));
+  }, []);
+
+  const linkShared = async () => {
+    setSharing(true);
+    try {
+      const report = await api.enableSharedSaves();
+      setShared(report);
+      launcher.toast(
+        "success",
+        report.backup ? `Linked. Saves backed up to ${report.backup}` : "Linked.",
+      );
+    } catch (error) {
+      launcher.toast("error", errorText(error));
+    } finally {
+      setSharing(false);
+      await launcher.refresh();
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -61,9 +88,28 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const save = async () => {
     setSaving(true);
     const saved = await launcher.saveSettings(form);
-    if (saved) launcher.toast("success", "Settings saved.");
+    if (saved) {
+      setForm(saved);
+      launcher.toast("success", "Settings saved.");
+    }
     setSaving(false);
   };
+
+  // Autosave: anything the user changes is written after a short pause, so the
+  // page never sits on a stale "unsaved" state (and a failed write keeps the
+  // dirty marker up).
+  const saveSettings = launcher.saveSettings;
+  useEffect(() => {
+    if (!boot || !form) return;
+    if (JSON.stringify(form) === JSON.stringify(boot.config)) return;
+    const timer = window.setTimeout(async () => {
+      setAutosaving(true);
+      const saved = await saveSettings(form);
+      if (saved) setForm(saved);
+      setAutosaving(false);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [form, boot?.config, saveSettings]);
 
   const saveNow = async (patch: Partial<Config>) => {
     update(patch);
@@ -168,7 +214,13 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {dirty && <span className="text-xs text-amber">Unsaved changes</span>}
+            <span
+              className={
+                autosaving ? "text-xs text-muted-foreground" : dirty ? "text-xs text-amber" : "text-xs text-emerald/80"
+              }
+            >
+              {autosaving ? "Saving…" : dirty ? "Unsaved changes" : "Saved"}
+            </span>
             <Button variant="default" disabled={!dirty} loading={saving} onClick={() => void save()}>
               <Check />
               Save
@@ -515,6 +567,61 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               </p>
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader className="flex-row items-start justify-between pb-3">
+              <div>
+                <h2 className="text-[15px] font-semibold">Shared saves &amp; shader cache</h2>
+                <p className="text-xs text-muted-foreground">
+                  VODKA is a larp fork, so both runners read the same 7952987A saves and
+                  pipeline cache — only the folders differ.
+                </p>
+              </div>
+              {shared?.linked && (
+                <Badge variant="emerald" dot>
+                  Linked
+                </Badge>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-3 pt-0 text-[12.5px] leading-5">
+              {!shared ? (
+                <p className="text-muted-foreground">Checking…</p>
+              ) : !shared.available ? (
+                <p className="text-muted-foreground">{shared.detail}</p>
+              ) : shared.linked ? (
+                <>
+                  <p className="text-muted-foreground">
+                    Both runners use{" "}
+                    <span className="font-mono text-foreground/90">{shared.canonical}\data</span>{" "}
+                    and{" "}
+                    <span className="font-mono text-foreground/90">{shared.canonical}\cache</span>.
+                    Switching runners keeps your progress and the compiled shaders. A snapshot
+                    of the saves is taken before each launch (the last five are kept), and only
+                    one runner can run at a time while they share the store.
+                  </p>
+                  {shared.backup && (
+                    <p className="text-[11.5px] text-muted-foreground">
+                      Pre-link copy:{" "}
+                      <span className="font-mono text-foreground/80">{shared.backup}</span>
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-muted-foreground">{shared.detail}</p>
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Saves are copied to a timestamped backup under the launcher's data folder
+                    first. LarpCity's saves win on conflict; VODKA-only saves are merged in. The
+                    shader cache is shared in place, so VODKA's local one is discarded and
+                    rebuilt. Each fork keeps its own settings.ini.
+                  </p>
+                  <Button onClick={() => void linkShared()} loading={sharing}>
+                    <FolderInput />
+                    Link VODKA to LarpCity
+                  </Button>
+                </>
+              )}
+            </CardContent>
+          </Card>
           </TabsContent>
 
           <TabsContent value="storage" className="space-y-5">
@@ -674,7 +781,8 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             <DialogHeader>
               <DialogTitle>Move launcher data</DialogTitle>
               <DialogDescription>
-                Runners, their caches and downloads move to the new folder. Config and logs stay in AppData.
+                Runners, downloads, logs, config and the install records all move together. A small
+                location.json stays in AppData so the launcher can find the new folder.
               </DialogDescription>
             </DialogHeader>
 

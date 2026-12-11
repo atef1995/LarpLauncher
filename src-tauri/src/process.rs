@@ -41,6 +41,26 @@ fn is_script(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Fills the argument template. `{console}` is the preset name runners like
+/// VODKA expect on the command line (`series-s` / `series-x`).
+fn expand_args(p: &RunnerProfile, cfg: &Config) -> Vec<String> {
+    let console = if cfg.console_mode.eq_ignore_ascii_case("s") {
+        "series-s"
+    } else {
+        "series-x"
+    };
+    let mut template = p.launch.args.clone();
+    template = template
+        .replace("{game_exe}", &cfg.game_exe)
+        .replace("{game_dir}", &cfg.game_dir)
+        .replace("{console}", console);
+    if !cfg.extra_args.trim().is_empty() {
+        template.push(' ');
+        template.push_str(&cfg.extra_args);
+    }
+    util::split_args(&template)
+}
+
 pub async fn launch(
     app: &AppHandle,
     st: &AppState,
@@ -57,6 +77,28 @@ pub async fn launch(
         return Err("Wait for the current install/build to finish first.".to_string());
     }
 
+    // Once the 7952987A store is shared, two writers mean interleaved saves.
+    if crate::shared::linked(st) {
+        for other in crate::shared::FAMILY {
+            if other == p.id {
+                continue;
+            }
+            if let Some(pid) = st.pid_of(other) {
+                if process_alive(pid) {
+                    return Err(format!(
+                        "{other} is still running. Both runners share one save store now — stop it before starting {}.",
+                        p.name
+                    ));
+                }
+            }
+        }
+        if let Some(image) = crate::shared::running_image() {
+            return Err(format!(
+                "{image} is already running. Both runners share one save store now — close it first."
+            ));
+        }
+    }
+
     let dir = st.install_dir(&p.id);
     let entry = p.entry_point(&cfg.console_mode).to_string();
     if entry.is_empty() {
@@ -69,6 +111,25 @@ pub async fn launch(
             p.name, entry
         ));
     }
+    // A fork like VODKA ships an empty zip and fetches its D3D12/DLSS/SDL3
+    // runtimes on demand; starting without them crashes inside the title.
+    if !p.runtimes.requires.is_empty() {
+        let missing: Vec<&str> = p
+            .runtimes
+            .requires
+            .iter()
+            .map(String::as_str)
+            .filter(|file| !dir.join(file).is_file())
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "{} is missing its runtime files ({}). Open this runner's menu → Install runtimes, then play.",
+                p.name,
+                missing.join(", ")
+            ));
+        }
+    }
+
     if !cfg.game_dir.is_empty() && !Path::new(&cfg.game_dir).is_dir() {
         return Err(format!("Game folder not found: {}", cfg.game_dir));
     }
@@ -87,15 +148,7 @@ pub async fn launch(
         }
     }
 
-    let mut template = p.launch.args.clone();
-    template = template
-        .replace("{game_exe}", &cfg.game_exe)
-        .replace("{game_dir}", &cfg.game_dir);
-    if !cfg.extra_args.trim().is_empty() {
-        template.push(' ');
-        template.push_str(&cfg.extra_args);
-    }
-    let args = util::split_args(&template);
+    let args = expand_args(p, cfg);
 
     let script = is_script(&exe);
     let mut cmd = if script {
@@ -130,6 +183,38 @@ pub async fn launch(
     }
     if !cfg.game_dir.is_empty() {
         cmd.env("LARP_GAME_DIR", &cfg.game_dir);
+    }
+    // A VODKA folder is portable when `data\` / `cache\` sit beside the
+    // executable; point the runner there unless the user overrode it.
+    if p.id == "vodka" {
+        for (name, sub) in [("LARP_DATA_DIR", "data"), ("LARP_CACHE_DIR", "cache")] {
+            let path = dir.join(sub);
+            let overridden = cfg
+                .env_overrides
+                .iter()
+                .chain(p.env.iter())
+                .any(|row| row.name.eq_ignore_ascii_case(name));
+            if !overridden && path.is_dir() {
+                cmd.env(name, &path);
+            }
+        }
+    }
+
+    if crate::shared::linked(st) {
+        match crate::shared::backup_saves(st) {
+            Ok(path) => st.emit_log(
+                app,
+                &p.id,
+                &format!("Saves snapshotted at {}", path.display()),
+                "launcher",
+            ),
+            Err(error) => st.emit_log(
+                app,
+                &p.id,
+                &format!("warning: could not snapshot saves: {error}"),
+                "launcher",
+            ),
+        }
     }
 
     st.emit_log(app, &p.id, &format!("Starting {}", exe.display()), "launcher");
@@ -259,4 +344,40 @@ pub fn stop(st: &AppState, id: &str) -> Result<(), String> {
     kill_tree(pid);
     st.set_pid(id, None);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog;
+
+    fn vodka() -> RunnerProfile {
+        catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "vodka")
+            .expect("vodka profile")
+    }
+
+    #[test]
+    fn vodka_args_follow_the_console_preset() {
+        let mut cfg = Config::default();
+        cfg.game_exe = "B:\\Games\\Grand Theft Auto VI\\game\\game_scarlett_master.exe".to_string();
+        cfg.console_mode = "s".to_string();
+        assert_eq!(
+            expand_args(&vodka(), &cfg),
+            vec![
+                "run".to_string(),
+                "B:\\Games\\Grand Theft Auto VI\\game\\game_scarlett_master.exe".to_string(),
+                "--execute".to_string(),
+                "--console".to_string(),
+                "series-s".to_string(),
+            ]
+        );
+
+        cfg.console_mode = "x".to_string();
+        cfg.extra_args = "--verbose".to_string();
+        let args = expand_args(&vodka(), &cfg);
+        assert!(args.contains(&"series-x".to_string()));
+        assert_eq!(args.last().unwrap(), "--verbose");
+    }
 }

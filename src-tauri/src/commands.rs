@@ -39,8 +39,12 @@ pub struct RunnerView {
     pub entry: String,
     pub exe_path: String,
     pub install_dir: String,
-    /// "release", "overlay", "source" or "adopted" (used in place, files not owned).
+    /// "release", "overlay", "source", "custom" or "adopted" (used in place).
     pub source: String,
+    /// The profile ships a runtime downloader script.
+    pub runtimes: bool,
+    /// Every file the profile says a launch needs is present.
+    pub runtimes_ready: bool,
 }
 
 #[derive(Serialize)]
@@ -98,6 +102,12 @@ fn view(st: &AppState, p: &RunnerProfile) -> RunnerView {
         busy: st.is_busy(&p.id),
         entry,
         exe_path: exe_path.to_string_lossy().to_string(),
+        runtimes: !p.runtimes.script.is_empty(),
+        runtimes_ready: p
+            .runtimes
+            .requires
+            .iter()
+            .all(|file| install_dir.join(file).is_file()),
     }
 }
 
@@ -163,26 +173,87 @@ pub async fn pick_folder() -> Result<Option<String>, String> {
     Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 
+/// Turns the folder the user picked into this runner's install folder. Picking
+/// the runner's own folder (`…\vodka`) installs in place there; otherwise a
+/// subfolder named after the runner is created inside it.
+fn resolve_install_dir(
+    state: &AppState,
+    id: &str,
+    parent: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    let raw = parent.map(str::trim).filter(|value| !value.is_empty());
+    let Some(raw) = raw else {
+        return Ok(state.install_dir(id));
+    };
+    let picked = crate::util::clean_windows_path(&PathBuf::from(raw));
+    std::fs::create_dir_all(&picked).map_err(|e| format!("create {}: {e}", picked.display()))?;
+
+    let named_after_runner = picked
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case(id))
+        .unwrap_or(false);
+    let dir = if named_after_runner {
+        picked.clone()
+    } else {
+        picked.join(id)
+    };
+
+    // Never pour a release into a folder that already holds something else.
+    let current = crate::util::clean_windows_path(Path::new(state.record(id).install_dir.trim()));
+    let is_current = !state.record(id).install_dir.trim().is_empty() && current == dir;
+    let occupied = std::fs::read_dir(&dir)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false);
+    if occupied && !is_current {
+        return Err(format!(
+            "{} already exists and is not empty. Pick another folder, or reinstall that runner from its card.",
+            dir.display()
+        ));
+    }
+
+    let probe = picked.join(".larp-write-test");
+    std::fs::write(&probe, b"ok")
+        .map_err(|e| format!("{} is not writable: {e}", picked.display()))?;
+    let _ = std::fs::remove_file(&probe);
+
+    if let Ok(mut config) = state.config.lock() {
+        config.install_parent = picked.to_string_lossy().to_string();
+    }
+    let _ = state.save_config();
+    Ok(dir)
+}
+
 #[tauri::command]
 pub async fn install_runner(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     force_full: Option<bool>,
+    parent: Option<String>,
 ) -> Result<(), String> {
     let profile = find_profile(&id)?;
     if state.pid_of(&id).is_some() {
         return Err("Stop the runner before installing or updating.".to_string());
     }
+    let install = resolve_install_dir(&state, &profile.id, parent.as_deref())?;
     let label = if profile.kind == Kind::Source { "building" } else { "installing" };
     let cancel = state.begin(&id, label)?;
     state.announce(&app, &id, label);
     state.launcher_log(&format!(
-        "install start id={id} force_full={}",
-        force_full.unwrap_or(false)
+        "install start id={id} force_full={} target={}",
+        force_full.unwrap_or(false),
+        install.display()
     ));
 
-    let result = install::run_install(&app, &state, &profile, force_full.unwrap_or(false), cancel).await;
+    let result = install::run_install(
+        &app,
+        &state,
+        &profile,
+        &install,
+        force_full.unwrap_or(false),
+        cancel,
+    )
+    .await;
     match &result {
         Ok(()) => {
             state.finish(&app, &id, "idle", None);
@@ -195,6 +266,137 @@ pub async fn install_runner(
         Err(e) => {
             state.finish(&app, &id, "error", Some(e.clone()));
             state.launcher_log(&format!("install failed id={id}: {e}"));
+        }
+    }
+    result
+}
+
+/// Runs a shipped downloader and fills in Get-FileHash when the image lacks it.
+const RUNTIMES_WRAPPER: &str = r#"param(
+    [Parameter(Mandatory)][string]$Script,
+    [Parameter(Mandatory)][string]$Destination,
+    [Parameter(Mandatory)][string]$Components
+)
+# Some Windows images ship a trimmed PowerShell whose Utility/Security modules
+# fail to autoload. The downloader only needs hashing and an Authenticode check,
+# so provide both from .NET and never depend on the module cache.
+function global:Get-FileHash {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$LiteralPath,
+        [ValidateSet('SHA256', 'SHA1', 'MD5')][string]$Algorithm = 'SHA256',
+        [string]$Path
+    )
+    if (-not $LiteralPath) { $LiteralPath = $Path }
+    $algo = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+    $stream = [System.IO.File]::OpenRead($LiteralPath)
+    try { $bytes = $algo.ComputeHash($stream) } finally { $stream.Dispose(); $algo.Dispose() }
+    [pscustomobject]@{
+        Algorithm = $Algorithm
+        Hash      = ([System.BitConverter]::ToString($bytes) -replace '-', '')
+        Path      = $LiteralPath
+    }
+}
+function global:Get-AuthenticodeSignature {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$LiteralPath,
+        [string]$Path
+    )
+    if (-not $LiteralPath) { $LiteralPath = $Path }
+    try {
+        $cert = [System.Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($LiteralPath)
+        [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $cert; Path = $LiteralPath }
+    } catch {
+        [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null; Path = $LiteralPath }
+    }
+}
+& $Script -Destination $Destination -Components ($Components -split ',')
+exit $LASTEXITCODE
+"#;
+
+#[tauri::command]
+pub async fn install_runtimes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    components: Option<String>,
+) -> Result<(), String> {
+    let profile = find_profile(&id)?;
+    if profile.runtimes.script.is_empty() {
+        return Err(format!("{} does not ship a runtime downloader.", profile.name));
+    }
+    if state.pid_of(&id).is_some() {
+        return Err("Stop the runner before installing its runtimes.".to_string());
+    }
+    let install = state.install_dir(&id);
+    let script = install.join(&profile.runtimes.script);
+    if !script.is_file() {
+        return Err(format!(
+            "{} is missing from the install. Reinstall the runner first.",
+            script.display()
+        ));
+    }
+    let list = components
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| profile.runtimes.components.clone());
+
+    let cancel = state.begin(&id, "runtimes")?;
+    state.announce(&app, &id, "runtimes");
+    state.launcher_log(&format!("runtimes start id={id} components={list}"));
+
+    // A launcher started from a stripped environment (CI, a shell, a crash
+    // recovery console) can have an empty PSModulePath, which hides built-in
+    // cmdlets such as Get-FileHash from the downloader script.
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let module_path = std::env::var("PSModulePath")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{system_root}\\system32\\WindowsPowerShell\\v1.0\\Modules;{}\\WindowsPowerShell\\Modules",
+                std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".to_string())
+            )
+        });
+    let envs = vec![("PSModulePath".to_string(), module_path)];
+
+    // Some Windows images ship a trimmed PowerShell without Get-FileHash, which
+    // the downloader uses to verify every file. Run through a small wrapper that
+    // defines the cmdlet when it is missing.
+    let wrapper = state
+        .logs_dir()
+        .join(format!(".larp-runtimes-{id}.ps1"));
+    std::fs::write(&wrapper, RUNTIMES_WRAPPER)
+        .map_err(|e| format!("write {}: {e}", wrapper.display()))?;
+    let argv = vec![
+        "powershell".to_string(),
+        "-NoProfile".to_string(),
+        "-ExecutionPolicy".to_string(),
+        "Bypass".to_string(),
+        "-File".to_string(),
+        wrapper.to_string_lossy().to_string(),
+        "-Script".to_string(),
+        script.to_string_lossy().to_string(),
+        "-Destination".to_string(),
+        install.to_string_lossy().to_string(),
+        "-Components".to_string(),
+        list,
+    ];
+    let result = install::run_streaming(&app, &state, &id, &argv, &install, &cancel, &envs).await;
+    let _ = std::fs::remove_file(&wrapper);
+    match &result {
+        Ok(()) => {
+            state.finish(&app, &id, "idle", None);
+            state.launcher_log(&format!("runtimes ok id={id}"));
+        }
+        Err(error) if error == "cancelled" => {
+            state.finish(&app, &id, "idle", None);
+            state.launcher_log(&format!("runtimes cancelled id={id}"));
+        }
+        Err(error) => {
+            state.finish(&app, &id, "error", Some(error.clone()));
+            state.launcher_log(&format!("runtimes failed id={id}: {error}"));
         }
     }
     result
@@ -241,7 +443,7 @@ pub async fn uninstall_runner(
         return Err("An install is still running.".to_string());
     }
     let record = state.record(&id);
-    if record.install_dir.trim().is_empty() {
+    if record.source != "adopted" {
         let dir = state.install_dir(&id);
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
@@ -252,10 +454,10 @@ pub async fn uninstall_runner(
     state.finish(&app, &id, "idle", None);
     state.launcher_log(&format!(
         "uninstalled id={id}{}",
-        if record.install_dir.trim().is_empty() {
-            String::new()
-        } else {
+        if record.source == "adopted" {
             " (left adopted folder in place)".to_string()
+        } else {
+            String::new()
         }
     ));
     Ok(())
@@ -507,6 +709,23 @@ pub async fn disk_info(
         .map_err(|e| e.to_string())
 }
 
+/// Writes (or clears, when back at the default) the AppData pointer that tells
+/// the next start where the data folder lives.
+fn write_location(state: &AppState, target: &Path, is_default: bool) -> Result<(), String> {
+    let path = state.location_path();
+    if is_default {
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| format!("clear {}: {e}", path.display()))?;
+        }
+        return Ok(());
+    }
+    let location = crate::state::Location {
+        root: target.to_string_lossy().to_string(),
+    };
+    let json = serde_json::to_vec_pretty(&location).map_err(|e| e.to_string())?;
+    crate::util::atomic_write(&path, &json).map_err(|e| format!("save {}: {e}", path.display()))
+}
+
 #[tauri::command]
 pub async fn move_data_folder(
     app: AppHandle,
@@ -588,6 +807,20 @@ pub async fn move_data_folder(
                 .canonicalize()
                 .unwrap_or_else(|_| state.root.clone()),
         );
+    let previous_data_root = from.clone();
+    let previous_field = state
+        .config
+        .lock()
+        .map(|config| config.data_root.clone())
+        .unwrap_or_default();
+
+    // Point the state at the new folder first: save_config, the records and the
+    // logs all resolve through data_root().
+    state.set_data_root(if is_default {
+        state.root.clone()
+    } else {
+        to_canon.clone()
+    });
     {
         let mut config = state
             .config
@@ -600,24 +833,27 @@ pub async fn move_data_folder(
         };
     }
 
-    if let Err(error) = state.save_config() {
-        // Keep config and disk in agreement: put the data back.
+    let persisted = state.save_config().and_then(|_| write_location(&state, &to_canon, is_default));
+    if let Err(error) = persisted {
+        // Keep config and disk in agreement: restore the pointer, the config
+        // field and every file the move took.
+        if let Ok(mut config) = state.config.lock() {
+            config.data_root = previous_field;
+        }
+        state.set_data_root(previous_data_root.clone());
         let back_from = to_canon.clone();
         let back_to = from.clone();
         let _ = tokio::task::spawn_blocking(move || {
             crate::storage::move_data(&back_from, &back_to, &mut |_, _| {})
         })
         .await;
+        let _ = write_location(&state, &previous_data_root, previous_data_root == state.root);
+        let _ = state.save_config();
         return Err(format!(
-            "Could not save the new location ({error}). The data was moved back."
+            "Could not save the new location ({error}). Everything was moved back."
         ));
     }
 
-    state.set_data_root(if is_default {
-        state.root.clone()
-    } else {
-        to_canon.clone()
-    });
     state.launcher_log(&format!(
         "data folder moved {} -> {} ({moved} bytes)",
         from.display(),

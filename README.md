@@ -90,7 +90,7 @@ into `RunnerProfile`. Adding a runner is a JSON entry.
     "exe": "series-x.cmd",
     "exeX": "series-x.cmd",
     "exeS": "series-s.cmd",
-    "args": ""                             // supports {game_exe} and {game_dir}
+    "args": ""                             // supports {game_exe}, {game_dir} and {console}
   },
   "preserve": ["data", "mods", "cache", "game-dir.txt", "settings.ini", "options.ini"],
   "accent": "cyan",
@@ -101,6 +101,45 @@ into `RunnerProfile`. Adding a runner is a JSON entry.
 
 `release_asset` installs a bare file (ReVIctory publishes `victory.exe` with no zip).
 `source` clones `gitUrl`, runs `buildCommands`, and uses `builtExe`.
+
+VODKA is a `release_zip` (`vodka-win64.zip`). The launcher runs it on the command line —
+`vodka.exe run "<game_exe>" --execute --console series-s|series-x` — so the Series S/X
+toggle applies to it too. When the install folder carries a portable `data\` or `cache\`
+beside the executable, those are passed as `LARP_DATA_DIR` / `LARP_CACHE_DIR` unless you
+override them.
+
+The zip ships no D3D12/DLSS/SDL3 files: VODKA fetches them on demand. The card's menu has
+**Install runtimes**, which runs the shipped `scripts\get-runtimes.ps1` (D3D12, DLSS,
+Streamline, MFG, FSR, SDL3) and streams its progress into the console. Until
+`D3D12\D3D12Core.dll` exists the launcher refuses to start it, because the title dies with
+`D3D12SerializeVersionedRootSignature` / `0x887E0003` without the Agility runtime. The
+downloader is wrapped so it still verifies hashes and signatures on Windows images whose
+PowerShell lacks `Get-FileHash` / `Get-AuthenticodeSignature`.
+
+## Sharing saves and the shader cache between LarpCity and VODKA
+
+The forks all store progress under the same Xbox title id (`7952987A`) and the same
+Connected Storage layout, so nothing needs converting — only the folders differ. LarpCity's
+`bin\launch.ps1` pins `LARP_DATA_DIR` / `LARP_CACHE_DIR` to its own folder, so environment
+variables cannot redirect it; VODKA honours them but keeps its data in
+`%LOCALAPPDATA%\larp\data` when run directly.
+
+Settings → Advanced → **Shared saves & shader cache** fixes that with directory junctions:
+VODKA's `data\7952987A` and `cache` point at LarpCity's. Before any change, VODKA's existing
+saves are copied to a timestamped folder under the launcher's data folder
+(`backups\shared-saves-<stamp>\`). LarpCity's saves win on conflict, VODKA-only saves are
+merged in, the cache is shared in place (VODKA's local one is discarded and rebuilds), and
+each fork keeps its own `settings.ini`, `options.ini` and crash logs.
+
+While the link is on, the launcher enforces one writer at a time: it refuses to start a
+second fork (and refuses when `vodka.exe` / `larp.exe` / the title is already running
+outside it), and it snapshots the save store before every launch, keeping the last five
+copies under `backupsuto-saves-<stamp>\`. Linking is refused while either game is running.
+
+The link is a junction, so no administrator rights are needed and both launchers keep
+working. To undo it, delete the two junctions (`rmdir` on them removes the link, not the
+saves) and the backups stay where they are. Pipeline cache entries are build-scoped, so a
+switch between forks may still compile a few shaders of its own; saves are fully shared.
 
 ## Crash diagnosis
 
@@ -179,11 +218,18 @@ ignored.
 
 ## Relocatable data folder
 
-Runners, their caches and downloads can live on any drive. Settings → Storage → **Move…**
-picks a folder, probes it, then moves `runners/` and `downloads/` (rename on the same
-volume, copy + delete across volumes) with a progress bar and a rollback if anything fails.
-It refuses while a runner is running or installing, and when the target lacks room for the
-data plus 1 GB of headroom. Config and logs stay in `%LOCALAPPDATA%`.
+Everything the launcher owns can live on any drive: `runners/`, `downloads/`, `logs/`,
+`config.json` and `state.json`. Settings → Storage → **Move…** picks a folder, probes it,
+then moves the lot (rename on the same volume, copy + delete across volumes) with a
+progress bar and a full rollback if anything fails. It refuses while a runner is running or
+installing, and when the target lacks room for the data plus 1 GB of headroom.
+
+A tiny `location.json` stays in `%LOCALAPPDATA%\LarpLauncher` and points at the chosen
+folder, so the next start finds it. Moving back to the default removes the pointer. When
+that pointer exists but the folder is missing (unplugged drive), startup falls back to the
+AppData location instead of failing. A folder moved by an older build — which only carried
+`runners/` and `downloads/` — is completed on the next start: the config, install records
+and logs are copied over and the pointer is written.
 
 Before moving, the target drive is checked and warns about:
 
@@ -195,18 +241,32 @@ Before moving, the target drive is checked and warns about:
 The same warning appears on Home when the current data folder is in a bad state, with a
 shortcut to Storage.
 
+## Where a runner installs
+
+Clicking **Install** asks for a destination folder and remembers it for next time
+(`installParent` in the config). The folder is turned into `<picked>\<runner-id>`; picking
+a folder already named after the runner installs straight into it. The archive and its
+extraction scratch space are created beside the chosen folder (`.larp-downloads\`,
+`.vodka.staging\`), so a big download never lands on the system drive by surprise.
+
+Updates and reinstalls stay in the folder the runner already uses. Uninstalling deletes a
+folder the launcher installed there; an adopted folder from another launcher is only
+forgotten, never deleted.
+
 ## Reusing an install from another launcher (no reinstall)
 
 If another launcher already installed a larpcity runner, point this launcher at that folder
 and it keeps using it **in place** — nothing is copied or moved, and both launchers keep
 working. Settings → Storage → **Use an existing install** scans the usual places (your game's
-`cnf\*` folders and `%LOCALAPPDATA%\CNF-Larp*`) or use **Browse…** to pick the folder yourself
-(the one containing `series-x.cmd`).
+`cnf\*` folders, `%LOCALAPPDATA%\CNF-Larp*`, `%LOCALAPPDATA%\Vodka`, `%USERPROFILE%\Vodka`)
+or use **Browse…** to pick the folder yourself (the one containing `series-x.cmd` or
+`vodka.exe`).
 
 A folder is recognised by its entry points, not its name:
 
 - `series-x.cmd` / `series-s.cmd` → community build. A folder with `amd` in its name maps to
   the AMD runner, anything else to the NVIDIA runner.
+- `vodka.exe` → VODKA (a folder that only kept the GUI maps `vodka-launcher.exe` to VODKA too).
 - `victory.exe` → ReVIctory.
 
 The launcher records the folder and its entry point (`source: adopted`), verifies it is

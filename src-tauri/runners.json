@@ -97,5 +97,36 @@
     "accent": "emerald",
     "sizeHint": "needs Rust",
     "note": "Requires Git and the Rust MSVC toolchain."
+  },
+  {
+    "id": "vodka",
+    "name": "VODKA",
+    "tagline": "NVIDIA RTX fork of larp with its own launcher and PC setup",
+    "repo": "skuza-oss/vodka",
+    "kind": "release_zip",
+    "assetInclude": "vodka-win64.zip",
+    "assetExclude": "",
+    "stripRoot": false,
+    "launch": {
+      "exe": "vodka.exe",
+      "args": "run \"{game_exe}\" --execute --console {console}"
+    },
+    "preserve": [
+      "data",
+      "mods",
+      "cache",
+      "settings.ini",
+      "options.ini"
+    ],
+    "accent": "violet",
+    "sizeHint": "~17 MB + runtimes",
+    "note": "NVIDIA RTX only. Run the shipped launcher once to fetch its ~620 MB D3D12/DLSS/Streamline runtimes.",
+    "runtimes": {
+      "script": "scripts\\get-runtimes.ps1",
+      "components": "D3D12,DLSS,Streamline,MFG,FSR,SDL3",
+      "requires": [
+        "D3D12\\D3D12Core.dll"
+      ]
+    }
   }
 ]

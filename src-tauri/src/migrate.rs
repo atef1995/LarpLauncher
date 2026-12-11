@@ -42,7 +42,9 @@ fn name_hint(dir: &Path) -> &'static str {
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    if name.contains("amd") {
+    if name.contains("vodka") {
+        "vodka"
+    } else if name.contains("amd") {
         "larp-amd"
     } else {
         "larp-nvidia"
@@ -59,6 +61,13 @@ fn detect(dir: &Path) -> Option<(String, String)> {
         .collect();
     let has = |wanted: &str| names.iter().any(|name| name == wanted);
 
+    if has("vodka.exe") {
+        return Some(("vodka".to_string(), "vodka.exe".to_string()));
+    }
+    // A Vodka folder that only kept the GUI still runs its own launcher.
+    if has("vodka-launcher.exe") {
+        return Some(("vodka".to_string(), "vodka-launcher.exe".to_string()));
+    }
     if has("series-x.cmd") || has("series-s.cmd") {
         let entry = if has("series-x.cmd") {
             "series-x.cmd"
@@ -147,7 +156,7 @@ fn build(dir: &Path, state: &AppState, deep: bool) -> Option<ForeignInstall> {
             String::new()
         },
         in_use_elsewhere: active_installed && !this_is_active,
-        active_is_managed: record.install_dir.trim().is_empty(),
+        active_is_managed: record.source != "adopted",
     })
 }
 
@@ -163,8 +172,18 @@ fn candidates(state: &AppState) -> Vec<PathBuf> {
             "LarpCity",
             "larpcity",
             "larp",
+            "Vodka",
+            "vodka",
+            "Programs\\Vodka",
         ] {
             list.push(base.join(name));
+        }
+    }
+    // VODKA is a portable zip, so people usually extract it into a plain folder.
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let home = PathBuf::from(home);
+        for name in ["Vodka", "vodka", "Downloads\\Vodka", "Documents\\Vodka"] {
+            list.push(home.join(name));
         }
     }
 
@@ -208,7 +227,7 @@ pub fn inspect_install(state: State<'_, AppState>, path: String) -> Result<Forei
     }
     build(&dir, &state, true).ok_or_else(|| {
         format!(
-            "No runner found in {}. Pick the folder that contains series-x.cmd / series-s.cmd (community builds) or victory.exe.",
+            "No runner found in {}. Pick the folder that contains series-x.cmd / series-s.cmd (community builds), vodka.exe (VODKA) or victory.exe.",
             dir.display()
         )
     })
@@ -240,7 +259,7 @@ pub fn import_install(
     let source = util::clean_windows_path(&PathBuf::from(path.trim()));
     let found = build(&source, &state, false).ok_or_else(|| {
         format!(
-            "No runner found in {}. Pick the folder that contains series-x.cmd / series-s.cmd.",
+            "No runner found in {}. Pick the folder that contains series-x.cmd / series-s.cmd, vodka.exe (VODKA) or victory.exe.",
             source.display()
         )
     })?;
@@ -260,7 +279,7 @@ pub fn import_install(
     }
 
     let previous = state.install_dir(&found.runner_id);
-    let previous_managed = current.install_dir.trim().is_empty();
+    let previous_managed = current.source != "adopted";
     state.set_record(
         &found.runner_id,
         RunnerRecord {
@@ -343,6 +362,28 @@ mod tests {
         assert_eq!(detect(&empty), None);
 
         for dir in [community, amd, victory, empty] {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn detects_vodka_layouts() {
+        let vodka = temp("Vodka");
+        fs::write(vodka.join("vodka.exe"), b"x").unwrap();
+        fs::write(vodka.join("vodka-launcher.exe"), b"x").unwrap();
+        assert_eq!(
+            detect(&vodka),
+            Some(("vodka".to_string(), "vodka.exe".to_string()))
+        );
+
+        let gui_only = temp("vodka-gui");
+        fs::write(gui_only.join("vodka-launcher.exe"), b"x").unwrap();
+        assert_eq!(
+            detect(&gui_only),
+            Some(("vodka".to_string(), "vodka-launcher.exe".to_string()))
+        );
+
+        for dir in [vodka, gui_only] {
             let _ = fs::remove_dir_all(dir);
         }
     }

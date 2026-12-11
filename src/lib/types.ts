@@ -11,6 +11,8 @@ export type Config = {
   selectedRunner: string;
   /** Empty = %LOCALAPPDATA%\LarpLauncher. */
   dataRoot: string;
+  /** Remembered parent folder for custom installs; empty = the data folder. */
+  installParent: string;
   reducedMotion: boolean;
 };
 
@@ -37,8 +39,20 @@ export type RunnerView = {
   entry: string;
   exePath: string;
   installDir: string;
-  /** "release" | "overlay" | "source" | "adopted" (used in place). */
+  /** "release" | "overlay" | "source" | "custom" | "adopted" (used in place). */
   source: string;
+  /** The profile ships a runtime downloader (VODKA's D3D12/DLSS/SDL3 fetch). */
+  runtimes: boolean;
+  /** Every file that launch needs is present. */
+  runtimesReady: boolean;
+};
+
+export type SharedStatus = {
+  available: boolean;
+  linked: boolean;
+  canonical: string;
+  detail: string;
+  backup: string;
 };
 
 export type PathsView = { root: string; dataRoot: string; runners: string; logs: string };
