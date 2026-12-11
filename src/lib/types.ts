@@ -47,6 +47,8 @@ export type RunnerView = {
   runtimes: boolean;
   /** Every file that launch needs is present. */
   runtimesReady: boolean;
+  /** Play opens the runner's own GUI launcher instead of starting it directly. */
+  ownLauncher: boolean;
 };
 
 export type CacheSection = { name: string; bytes: number; modifiedUnix: number };

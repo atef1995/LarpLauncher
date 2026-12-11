@@ -45,6 +45,8 @@ pub struct RunnerView {
     pub runtimes: bool,
     /// Every file the profile says a launch needs is present.
     pub runtimes_ready: bool,
+    /// Play opens the runner's own GUI launcher instead of starting it directly.
+    pub own_launcher: bool,
 }
 
 #[derive(Serialize)]
@@ -108,6 +110,7 @@ fn view(st: &AppState, p: &RunnerProfile) -> RunnerView {
             .requires
             .iter()
             .all(|file| install_dir.join(file).is_file()),
+        own_launcher: crate::process::own_launcher(p, &install_dir),
     }
 }
 

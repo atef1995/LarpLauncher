@@ -119,11 +119,13 @@ into `RunnerProfile`. Adding a runner is a JSON entry.
 `release_asset` installs a bare file (ReVIctory publishes `victory.exe` with no zip).
 `source` clones `gitUrl`, runs `buildCommands`, and uses `builtExe`.
 
-VODKA is a `release_zip` (`vodka-win64.zip`). The launcher runs it on the command line —
-`vodka.exe run "<game_exe>" --execute --console series-s|series-x` — so the Series S/X
-toggle applies to it too. When the install folder carries a portable `data\` or `cache\`
-beside the executable, those are passed as `LARP_DATA_DIR` / `LARP_CACHE_DIR` unless you
-override them.
+VODKA is a `release_zip` (`vodka-win64.zip`). When the package carries
+`vodka-launcher.exe` (it normally does), **Play opens that launcher** instead of starting
+`vodka.exe` directly — its own settings, runtime installer and Play button are the supported
+path. Packages without it fall back to the command line
+(`vodka.exe run "<game_exe>" --execute --console series-s|series-x`), so the Series S/X toggle
+still applies. When the install folder carries a portable `data\` or `cache\` beside the
+executable, those are passed as `LARP_DATA_DIR` / `LARP_CACHE_DIR` unless you override them.
 
 The zip ships no D3D12/DLSS/SDL3 files: VODKA fetches them on demand. The card's menu has
 **Install runtimes**, which runs the shipped `scripts\get-runtimes.ps1` (D3D12, DLSS,

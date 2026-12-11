@@ -169,7 +169,7 @@ export function RunnerCard({
                 <FolderOpen />
                 Open install folder
               </DropdownMenuItem>
-              {runner.installed && (
+              {runner.installed && !runner.ownLauncher && (
                 <DropdownMenuItem onSelect={onSettings}>
                   <SlidersHorizontal />
                   Settings…
@@ -181,7 +181,7 @@ export function RunnerCard({
                   {runner.runtimesReady ? "Reinstall runtimes" : "Install runtimes"}
                 </DropdownMenuItem>
               )}
-              {runner.installed && (
+              {runner.installed && !runner.ownLauncher && (
                 <DropdownMenuItem onSelect={onFrameGen}>
                   <Sparkles />
                   DLSS frame generation…
@@ -300,7 +300,7 @@ export function RunnerCard({
           <>
             <Button variant="play" size="md" onClick={onPlay} className="min-w-[92px]">
               <Play className="fill-current" />
-              Play
+              {runner.ownLauncher ? "Open launcher" : "Play"}
             </Button>
             {update?.hasUpdate && !adopted && (
               <Button variant="soft" size="md" onClick={() => onInstall(false)}>

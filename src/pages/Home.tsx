@@ -241,7 +241,7 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
                     onClick={() => void launcher.launch(selected.id)}
                   >
                     <Play className="fill-current" />
-                    Play
+                    {selected.ownLauncher ? "Open launcher" : "Play"}
                   </Button>
                 ) : (
                   <Button size="lg" className="w-full" onClick={() => void launcher.startInstall(selected.id)}>
@@ -349,7 +349,11 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
                         else onNavigate("runners");
                       }}
                     >
-                      {runner.installed ? "Play" : "Set up"}
+                      {runner.installed
+                        ? runner.ownLauncher
+                          ? "Open"
+                          : "Play"
+                        : "Set up"}
                     </Button>
                   </li>
                 ))}

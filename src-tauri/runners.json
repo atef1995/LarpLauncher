@@ -120,7 +120,7 @@
     ],
     "accent": "violet",
     "sizeHint": "~17 MB + runtimes",
-    "note": "NVIDIA RTX only. Run the shipped launcher once to fetch its ~620 MB D3D12/DLSS/Streamline runtimes.",
+    "note": "NVIDIA RTX only. Play opens VODKA's own launcher; its settings and runtime installer live there.",
     "runtimes": {
       "script": "scripts\\get-runtimes.ps1",
       "components": "D3D12,DLSS,Streamline,MFG,FSR,SDL3",

@@ -61,6 +61,20 @@ fn expand_args(p: &RunnerProfile, cfg: &Config) -> Vec<String> {
     util::split_args(&template)
 }
 
+/// VODKA ships its own GUI launcher. Starting it lets the user use its
+/// settings, runtime installer and Play button; packages without it fall
+/// back to the direct `vodka.exe run` path.
+pub fn own_launcher(p: &RunnerProfile, dir: &Path) -> bool {
+    p.id == "vodka" && dir.join("vodka-launcher.exe").is_file()
+}
+
+fn launch_entry(p: &RunnerProfile, cfg: &Config, dir: &Path) -> (String, bool) {
+    if own_launcher(p, dir) {
+        return ("vodka-launcher.exe".to_string(), true);
+    }
+    (p.entry_point(&cfg.console_mode).to_string(), false)
+}
+
 pub async fn launch(
     app: &AppHandle,
     st: &AppState,
@@ -100,7 +114,7 @@ pub async fn launch(
     }
 
     let dir = st.install_dir(&p.id);
-    let entry = p.entry_point(&cfg.console_mode).to_string();
+    let (entry, own_launcher) = launch_entry(p, cfg, &dir);
     if entry.is_empty() {
         return Err(format!("{} has no entry point configured.", p.name));
     }
@@ -113,7 +127,9 @@ pub async fn launch(
     }
     // A fork like VODKA ships an empty zip and fetches its D3D12/DLSS/SDL3
     // runtimes on demand; starting without them crashes inside the title.
-    if !p.runtimes.requires.is_empty() {
+    // Its own launcher is where those runtimes get installed, so it opens
+    // even when they are still missing.
+    if !own_launcher && !p.runtimes.requires.is_empty() {
         let missing: Vec<&str> = p
             .runtimes
             .requires
@@ -148,7 +164,12 @@ pub async fn launch(
         }
     }
 
-    let args = expand_args(p, cfg);
+    // The GUI launcher takes no command line; it starts the title itself.
+    let args = if own_launcher {
+        Vec::new()
+    } else {
+        expand_args(p, cfg)
+    };
 
     let script = is_script(&exe);
     let mut cmd = if script {
@@ -362,6 +383,26 @@ mod tests {
             .into_iter()
             .find(|p| p.id == "vodka")
             .expect("vodka profile")
+    }
+
+    #[test]
+    fn vodka_prefers_its_own_launcher_when_present() {
+        let dir = std::env::temp_dir().join(format!("ll-vodka-launcher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("vodka-launcher.exe"), b"x").unwrap();
+
+        let (entry, delegated) = launch_entry(&vodka(), &Config::default(), &dir);
+        assert_eq!(entry, "vodka-launcher.exe");
+        assert!(delegated);
+
+        // Packages without the GUI fall back to the CLI entry point.
+        std::fs::remove_file(dir.join("vodka-launcher.exe")).unwrap();
+        let (entry, delegated) = launch_entry(&vodka(), &Config::default(), &dir);
+        assert_eq!(entry, "vodka.exe");
+        assert!(!delegated);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
