@@ -274,3 +274,37 @@ cannot enable.
 - A per-runner log view is shared with the console; a dedicated history view is future work.
 - Discord Rich Presence, gamepad navigation and localisation are not implemented.
 - Only Windows is targeted today.
+
+## License
+
+GPL-3.0-only — see [LICENSE](LICENSE). Copyright (c) 2026 Larp Launcher contributors.
+
+You may use, modify and redistribute this launcher, but anything you distribute that
+includes it must also be licensed under the GPL-3.0 and make its complete source
+available. Forks cannot be turned into closed-source products. The source of this project
+lives at <https://github.com/atef1995/LarpLauncher>.
+
+## Releasing (GitHub Actions)
+
+`.github/workflows/release.yml` builds the Windows NSIS installer and attaches it to a
+**draft** GitHub release when a `v*` tag is pushed:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Actions → *release* → **Run workflow** builds the same installer without creating a release
+and uploads it as a workflow artifact. Before tagging, keep the version in step in
+`package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (Tauri uses the conf's
+version for the bundle) and commit `src-tauri/Cargo.lock`, which the workflow builds with
+`--locked`.
+
+`.github/workflows/ci.yml` runs on every push to `main` and on pull requests: `npm ci`,
+`tsc --noEmit && vite build`, and the Rust test suite. The release job runs the same checks
+before it builds.
+
+The installer is not code-signed, so SmartScreen warns on first run of a downloaded copy;
+signing would need a Windows code-signing certificate wired into
+`tauri.conf.json → bundle.windows.certificateThumbprint`.
+
