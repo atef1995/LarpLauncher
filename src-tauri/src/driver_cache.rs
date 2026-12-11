@@ -126,7 +126,16 @@ fn volumes(current: &str) -> Vec<Volume> {
 }
 
 fn info(path: &Path) -> DriverCache {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // canonicalize() also expands 8.3 short names (`RUNNER~1`), which would make
+    // an ordinary folder look relocated; only a reparse point is a move.
+    let is_link = std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false);
+    let real = if is_link {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
     let drive = root_of(&real);
     let volumes = volumes(&drive);
     let (free, total) = volumes
@@ -139,7 +148,7 @@ fn info(path: &Path) -> DriverCache {
     DriverCache {
         path: path.to_string_lossy().to_string(),
         bytes: util::dir_size(path),
-        moved: clean(&real) != clean(path),
+        moved: is_link && clean(&real) != clean(path),
         target: clean(&real).to_string_lossy().to_string(),
         drive,
         free,
