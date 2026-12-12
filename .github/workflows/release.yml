@@ -46,7 +46,10 @@ jobs:
 
       # Pushing a v* tag builds the NSIS installer and publishes it as a public
       # release, so the setup .exe sits on the Releases page and can be downloaded
-      # and run without a GitHub account.
+      # and run without a GitHub account. The release is created as a draft and
+      # only published after the upload step below: tauri-action creates the
+      # release before it compiles, so a non-draft release sits there looking
+      # empty ("source code only") for the whole build.
       - name: Build and publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: tauri-apps/tauri-action@v0
@@ -56,9 +59,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Larp Launcher ${{ github.ref_name }}"
           releaseBody: |
-            Download the `Larp Launcher_<version>_x64-setup.exe` asset below and run it to
-            install the launcher for the current user. That is the only file you need — the
-            rest of this release's assets are build metadata.
+            Download the `...-x64-setup.exe` asset below and run it to install the launcher
+            for the current user. It is the only file you need — the other assets are
+            source archives for this tag.
 
             Requirements: Windows 10 or newer with the WebView2 runtime (included with
             Windows 11 and current Windows 10). No game files are bundled — point the
@@ -68,9 +71,17 @@ jobs:
             downloaded copy runs ("More info" → "Run anyway").
 
             License: GPL-3.0-only. Source: https://github.com/atef1995/LarpLauncher
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           args: --bundles nsis
+
+      # Draft → public only once the installer is actually attached, so nobody
+      # clicks a release that has no .exe yet.
+      - name: Publish the draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ github.ref_name }}" --draft=false --latest
 
       # A manual run builds the same installer without creating a release.
       - name: Build the installer (manual run)
