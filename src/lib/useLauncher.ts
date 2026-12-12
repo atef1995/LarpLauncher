@@ -5,8 +5,10 @@ import { api, errorText } from "./api";
 import { bytes } from "./format";
 import type {
   Bootstrap,
+  CacheReport,
   CrashReport,
   DiskInfo,
+  DriverCache,
   HardwareReply,
   LogEntry,
   LogLine,
@@ -14,11 +16,22 @@ import type {
   MoveReport,
   ProgressEvent,
   SettingsPatch,
+  SharedStatus,
   StatusEvent,
   UpdateInfo,
 } from "./types";
 
 const MAX_LINES = 1500;
+
+/// Storage panes read sizes that can take seconds to walk, so they share one
+/// fetch with a short freshness window instead of re-walking on every mount.
+const STORAGE_TTL_MS = 30_000;
+
+export type StorageInfo = {
+  shared: SharedStatus | null;
+  driver: DriverCache | null;
+  cache: CacheReport | null;
+};
 
 export type ToastKind = "success" | "error" | "info";
 
@@ -36,6 +49,10 @@ export function useLauncher() {
 
   const refreshTimer = useRef<number | null>(null);
   const autoChecked = useRef(false);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const storageRef = useRef<StorageInfo>({ shared: null, driver: null, cache: null });
+  const storageAt = useRef(0);
+  const storageInflight = useRef<Promise<StorageInfo> | null>(null);
 
   const toast = useCallback((kind: ToastKind, text: string) => {
     if (kind === "error") sonner.error(text);
@@ -62,6 +79,39 @@ export function useLauncher() {
       void refresh();
     }, 160);
   }, [refresh]);
+
+  /// One fetch for the three storage panes. Concurrent callers share the same
+  /// promise and a fresh result is reused for [`STORAGE_TTL_MS`], so clicking
+  /// between Settings tabs never queues another multi-GB folder walk.
+  const loadStorageInfo = useCallback(async (force = false): Promise<StorageInfo> => {
+    if (storageInflight.current) return storageInflight.current;
+    if (!force && Date.now() - storageAt.current < STORAGE_TTL_MS) return storageRef.current;
+
+    setStorageLoading(true);
+    const run = (async () => {
+      const [shared, driver, cache] = await Promise.all([
+        api.sharedSaves().catch(() => null),
+        api.driverCacheInfo().catch(() => null),
+        api.cacheReport().catch(() => null),
+      ]);
+      const next: StorageInfo = { shared, driver, cache };
+      storageRef.current = next;
+      storageAt.current = Date.now();
+      return next;
+    })();
+
+    storageInflight.current = run;
+    try {
+      return await run;
+    } finally {
+      storageInflight.current = null;
+      setStorageLoading(false);
+    }
+  }, []);
+
+  const invalidateStorage = useCallback(() => {
+    storageAt.current = 0;
+  }, []);
 
   useEffect(() => {
     void refresh();
@@ -186,10 +236,11 @@ export function useLauncher() {
           delete next[id];
           return next;
         });
+        invalidateStorage();
         await refresh();
       }
     },
-    [refresh, toast],
+    [invalidateStorage, refresh, toast],
   );
 
   // First-run tour: open once when the saved config has not seen it yet.
@@ -281,12 +332,13 @@ export function useLauncher() {
       try {
         await api.uninstall(id);
         toast("info", "Runner removed.");
+        invalidateStorage();
         await refresh();
       } catch (error) {
         toast("error", errorText(error));
       }
     },
-    [refresh, toast],
+    [invalidateStorage, refresh, toast],
   );
 
   const checkUpdates = useCallback(
@@ -337,13 +389,14 @@ export function useLauncher() {
       try {
         const freed = await api.clearCache(id);
         toast("success", `Shader cache cleared (${bytes(freed)} freed).`);
+        invalidateStorage();
         return true;
       } catch (error) {
         toast("error", errorText(error));
         return false;
       }
     },
-    [toast],
+    [invalidateStorage, toast],
   );
 
   const dismissCrash = useCallback(() => setCrash(null), []);
@@ -371,6 +424,7 @@ export function useLauncher() {
         const report = await api.moveDataFolder(target);
         await refresh();
         await refreshDisk(report.to);
+        invalidateStorage();
         toast("success", `Moved ${bytes(report.movedBytes)} to ${report.to}.`);
         return report;
       } catch (error) {
@@ -380,7 +434,7 @@ export function useLauncher() {
         setMoving(null);
       }
     },
-    [refresh, refreshDisk, toast],
+    [invalidateStorage, refresh, refreshDisk, toast],
   );
 
   const seedLog = useCallback((id: string, lines: string[]) => {
@@ -423,6 +477,9 @@ export function useLauncher() {
     hardware,
     disk,
     moving,
+    storageLoading,
+    loadStorageInfo,
+    invalidateStorage,
     refresh,
     saveSettings,
     applyRecommendation,

@@ -30,10 +30,10 @@ export const api = {
 
   installRuntimes: (id: string) => invoke<void>("install_runtimes", { id }),
 
-  driverCacheInfo: () => invoke<DriverCache | null>("driver_cache_info"),
+  driverCacheInfo: (force = false) => invoke<DriverCache | null>("driver_cache_info", { force }),
   moveDriverCache: (target: string) => invoke<DriverCache>("move_driver_cache", { target }),
 
-  cacheReport: () => invoke<CacheReport>("cache_report_cmd"),
+  cacheReport: (force = false) => invoke<CacheReport>("cache_report_cmd", { force }),
 
   sharedSaves: () => invoke<SharedStatus>("shared_saves"),
   enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),

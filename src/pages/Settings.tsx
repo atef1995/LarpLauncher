@@ -62,26 +62,27 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     return () => window.removeEventListener("larp-tour-tab", handler);
   }, []);
 
+  const loadStorageInfo = launcher.loadStorageInfo;
+  const storageLoading = launcher.storageLoading;
   useEffect(() => {
-    api
-      .sharedSaves()
-      .then(setShared)
-      .catch(() => setShared(null));
-    api
-      .driverCacheInfo()
-      .then(setDriverCache)
-      .catch(() => setDriverCache(null));
-    api
-      .cacheReport()
-      .then(setCacheReport)
-      .catch(() => setCacheReport(null));
-  }, []);
+    let alive = true;
+    void loadStorageInfo().then((info) => {
+      if (!alive) return;
+      setShared(info.shared);
+      setDriverCache(info.driver);
+      setCacheReport(info.cache);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [loadStorageInfo]);
 
   const moveCacheTo = async (target: string) => {
     setMovingCache(true);
     try {
       const report = await api.moveDriverCache(target);
       setDriverCache(report);
+      launcher.invalidateStorage();
       launcher.toast("success", `Shader cache moved to ${report.target}`);
     } catch (error) {
       launcher.toast("error", errorText(error));
@@ -299,14 +300,16 @@ export function Settings({ launcher }: { launcher: Launcher }) {
           className="space-y-5"
           onValueChange={(next) => {
             setTab(next);
-            const tab = next;
             // These panes show live disk state; refresh when the user opens them.
-            if (tab === "advanced") {
-              api.sharedSaves().then(setShared).catch(() => undefined);
+            // The launcher reuses a 30s-old measurement, so this is cheap.
+            if (next === "advanced") {
+              void loadStorageInfo().then((info) => setShared(info.shared));
             }
-            if (tab === "storage") {
-              api.driverCacheInfo().then(setDriverCache).catch(() => undefined);
-              api.cacheReport().then(setCacheReport).catch(() => undefined);
+            if (next === "storage") {
+              void loadStorageInfo().then((info) => {
+                setDriverCache(info.driver);
+                setCacheReport(info.cache);
+              });
             }
           }}
         >
@@ -877,7 +880,9 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             </CardHeader>
             <CardContent className="space-y-3 pt-0 text-[12.5px] leading-5">
               {!cacheReport ? (
-                <p className="text-muted-foreground">Checking…</p>
+                <p className="text-muted-foreground">
+                  {storageLoading ? "Calculating…" : "Checking…"}
+                </p>
               ) : !cacheReport.path ? (
                 <p className="text-muted-foreground">{cacheReport.note}</p>
               ) : (
@@ -936,7 +941,9 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             <CardContent className="space-y-2 pt-0 text-[12.5px] leading-5">
               {!driverCache ? (
                 <p className="text-muted-foreground">
-                  Not created yet — start a game once, then come back here.
+                  {storageLoading
+                    ? "Calculating…"
+                    : "Not created yet — start a game once, then come back here."}
                 </p>
               ) : (
                 <>
