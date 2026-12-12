@@ -1,7 +1,7 @@
 use crate::catalog;
 use crate::state::AppState;
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 use std::path::{Path, PathBuf};
 
 /// Saves and the shader cache the LarpCity family uses, keyed by the Xbox
@@ -527,7 +527,7 @@ fn inside(child: &Path, parent: &Path) -> bool {
     !parent.is_empty() && child.starts_with(&parent)
 }
 
-pub fn cache_report(state: &AppState) -> CacheReport {
+pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
     let canonical = larp_dir(state).map(|dir| dir.join("cache"));
     let Some(cache) = canonical.as_ref() else {
         return CacheReport {
@@ -549,7 +549,7 @@ pub fn cache_report(state: &AppState) -> CacheReport {
             }
             sections.push(CacheSection {
                 name: entry.file_name().to_string_lossy().to_string(),
-                bytes: crate::util::dir_size(&path),
+                bytes: crate::size_cache::scan(&path, force).bytes,
                 modified_unix: modified_unix(&path),
             });
         }
@@ -582,7 +582,7 @@ pub fn cache_report(state: &AppState) -> CacheReport {
 
     CacheReport {
         path: cache.to_string_lossy().to_string(),
-        bytes: crate::util::dir_size(cache),
+        bytes: crate::size_cache::scan(cache, force).bytes,
         linked: status(state).linked,
         sections,
         runners,
@@ -591,6 +591,18 @@ pub fn cache_report(state: &AppState) -> CacheReport {
 }
 
 #[tauri::command]
-pub fn cache_report_cmd(state: State<'_, AppState>) -> CacheReport {
-    cache_report(&state)
+pub async fn cache_report_cmd(
+    app: tauri::AppHandle,
+    force: Option<bool>,
+) -> Result<CacheReport, String> {
+    // Walking the shared cache is hundreds of thousands of files: keep it off
+    // the main thread, or the window stops pumping messages until it finishes.
+    tokio::task::spawn_blocking(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or_else(|| "launcher state is not ready".to_string())?;
+        Ok(cache_report(&state, force.unwrap_or(false)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

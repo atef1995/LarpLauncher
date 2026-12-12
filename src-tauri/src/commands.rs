@@ -261,6 +261,7 @@ pub async fn install_runner(
         Ok(()) => {
             state.finish(&app, &id, "idle", None);
             state.launcher_log(&format!("install ok id={id}"));
+            crate::size_cache::invalidate_all();
         }
         Err(e) if e == "cancelled" => {
             state.finish(&app, &id, "idle", None);
@@ -454,6 +455,7 @@ pub async fn uninstall_runner(
         }
     }
     state.clear_record(&id)?;
+    crate::size_cache::invalidate_all();
     state.finish(&app, &id, "idle", None);
     state.launcher_log(&format!(
         "uninstalled id={id}{}",
@@ -684,6 +686,7 @@ pub async fn clear_cache(
         "launcher",
     );
     state.launcher_log(&format!("cache cleared id={id} freed={freed}"));
+    crate::size_cache::invalidate_all();
     Ok(freed)
 }
 
@@ -862,6 +865,7 @@ pub async fn move_data_folder(
         from.display(),
         to_canon.display()
     ));
+    crate::size_cache::invalidate_all();
 
     let free_target = to_canon.clone();
     let free = tokio::task::spawn_blocking(move || crate::storage::disk_info(&free_target, 0).free_bytes)

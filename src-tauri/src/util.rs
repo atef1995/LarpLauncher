@@ -208,19 +208,41 @@ pub fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
-pub fn dir_size(path: &Path) -> u64 {
-    let mut total = 0;
-    if let Ok(entries) = fs::read_dir(path) {
+/// Files and bytes under a folder. This is the hot path behind the Storage and
+/// Advanced panes, so the walk has to come back: it never descends into a
+/// junction or symlink, because the shared cache/data folders are junctions and
+/// a link pointing back into the tree would otherwise recurse forever.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DirScan {
+    pub bytes: u64,
+    pub files: u64,
+    pub dirs: u64,
+}
+
+pub fn dir_scan(path: &Path) -> DirScan {
+    let mut scan = DirScan::default();
+    let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                total += dir_size(&p);
+            let Ok(file_type) = entry.file_type() else { continue };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                scan.dirs += 1;
+                stack.push(entry.path());
             } else if let Ok(meta) = entry.metadata() {
-                total += meta.len();
+                scan.files += 1;
+                scan.bytes += meta.len();
             }
         }
     }
-    total
+    scan
+}
+
+pub fn dir_size(path: &Path) -> u64 {
+    dir_scan(path).bytes
 }
 
 pub fn now_iso() -> String {
@@ -279,6 +301,34 @@ pub fn set_ini_value(content: &str, key: &str, value: &str) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dir_scan_counts_files_and_does_not_follow_junctions() {
+        let root = std::env::temp_dir().join(format!("ll-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("a/one.bin"), vec![0u8; 10]).unwrap();
+        std::fs::write(root.join("a/b/two.bin"), vec![0u8; 5]).unwrap();
+
+        assert_eq!(dir_size(&root), 15);
+
+        // A junction pointing back into the tree must not be walked again: the
+        // shared cache/data folders are junctions, and a loop like this one
+        // would keep a naive walker (and the whole window) busy forever.
+        let link = root.join("loop");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&root)
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false);
+        if made {
+            assert_eq!(dir_size(&root), 15, "junction target counted twice");
+            let _ = std::fs::remove_dir(&link);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn splits_quoted_arguments() {

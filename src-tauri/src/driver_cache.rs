@@ -125,7 +125,7 @@ fn volumes(current: &str) -> Vec<Volume> {
     }
 }
 
-fn info(path: &Path) -> DriverCache {
+fn info(path: &Path, force: bool) -> DriverCache {
     // canonicalize() also expands 8.3 short names (`RUNNER~1`), which would make
     // an ordinary folder look relocated; only a reparse point is a move.
     let is_link = std::fs::symlink_metadata(path)
@@ -147,7 +147,9 @@ fn info(path: &Path) -> DriverCache {
         && (free < LOW_FREE_BYTES || free.saturating_mul(100) / total.max(1) < LOW_FREE_PERCENT);
     DriverCache {
         path: path.to_string_lossy().to_string(),
-        bytes: util::dir_size(path),
+        // Measure where the files really are: after a move `path` is a junction,
+        // and the walker deliberately never descends into links.
+        bytes: crate::size_cache::scan(&real, force).bytes,
         moved: is_link && clean(&real) != clean(path),
         target: clean(&real).to_string_lossy().to_string(),
         drive,
@@ -159,9 +161,16 @@ fn info(path: &Path) -> DriverCache {
 }
 
 #[tauri::command]
-pub fn driver_cache_info() -> Option<DriverCache> {
-    let path = source()?;
-    path.exists().then(|| info(&path))
+pub async fn driver_cache_info(force: Option<bool>) -> Option<DriverCache> {
+    // Summing tens of GB of driver blobs used to run on the main thread, which
+    // froze the window every time the Storage pane opened.
+    tokio::task::spawn_blocking(move || {
+        let path = source()?;
+        path.exists().then(|| info(&path, force.unwrap_or(false)))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn free_on(dest: &Path) -> u64 {
@@ -211,10 +220,10 @@ pub async fn move_driver_cache(
         picked.join("DXCache")
     };
     if clean(&dest) == clean(&real) {
-        return Ok(info(&src));
+        return Ok(info(&src, true));
     }
 
-    let bytes = util::dir_size(&real);
+    let bytes = crate::size_cache::scan(&real, true).bytes;
     let free = free_on(&dest);
     if free > 0 && free < bytes + 1024 * 1024 * 1024 {
         return Err(format!(
@@ -259,7 +268,8 @@ pub async fn move_driver_cache(
         src.display(),
         dest.display()
     ));
-    Ok(info(&src))
+    crate::size_cache::invalidate_all();
+    Ok(info(&src, true))
 }
 
 #[cfg(test)]
@@ -272,7 +282,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.bin"), vec![0u8; 32]).unwrap();
-        let report = info(&dir);
+        let report = info(&dir, true);
         assert!(!report.moved);
         assert_eq!(report.bytes, 32);
         let _ = std::fs::remove_dir_all(&dir);

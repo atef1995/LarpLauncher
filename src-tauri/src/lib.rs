@@ -10,6 +10,7 @@ mod migrate;
 mod shared;
 mod process;
 mod runner_settings;
+mod size_cache;
 mod state;
 mod storage;
 mod util;
