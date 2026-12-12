@@ -44,7 +44,9 @@ jobs:
       - name: Run the Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      # Tagging v0.1.0 builds the NSIS installer and attaches it to a draft release.
+      # Pushing a v* tag builds the NSIS installer and publishes it as a public
+      # release, so the setup .exe sits on the Releases page and can be downloaded
+      # and run without a GitHub account.
       - name: Build and publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: tauri-apps/tauri-action@v0
@@ -54,7 +56,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Larp Launcher ${{ github.ref_name }}"
           releaseBody: |
-            Windows build of Larp Launcher.
+            Download the `Larp Launcher_<version>_x64-setup.exe` asset below and run it to
+            install the launcher for the current user. That is the only file you need — the
+            rest of this release's assets are build metadata.
 
             Requirements: Windows 10 or newer with the WebView2 runtime (included with
             Windows 11 and current Windows 10). No game files are bundled — point the
@@ -64,7 +68,7 @@ jobs:
             downloaded copy runs ("More info" → "Run anyway").
 
             License: GPL-3.0-only. Source: https://github.com/atef1995/LarpLauncher
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: --bundles nsis
 

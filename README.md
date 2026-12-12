@@ -6,6 +6,19 @@ straight into the window.
 
 Tauri v2 (Rust core) + React 19 + TypeScript + Tailwind CSS v4.
 
+## Download and install
+
+Grab the installer from the [Releases page](https://github.com/atef1995/LarpLauncher/releases)
+(`Larp Launcher_<version>_x64-setup.exe`) and run it. It installs per user, no admin rights
+needed, and nothing else has to be downloaded first.
+
+Windows SmartScreen warns on the first run because the installer is unsigned — click
+"More info" → "Run anyway". Requires Windows 10/11 with the WebView2 runtime (already present
+on current Windows installs).
+
+The launcher does not ship any game or runner files; point it at your own install (or let it
+download one) on first start.
+
 ## What works today
 
 - **Release installs** from GitHub: newest matching asset, stable releases preferred over
