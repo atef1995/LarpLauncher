@@ -82,7 +82,6 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     try {
       const report = await api.moveDriverCache(target);
       setDriverCache(report);
-      launcher.invalidateStorage();
       launcher.toast("success", `Shader cache moved to ${report.target}`);
     } catch (error) {
       launcher.toast("error", errorText(error));

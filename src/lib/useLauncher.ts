@@ -23,10 +23,6 @@ import type {
 
 const MAX_LINES = 1500;
 
-/// Storage panes read sizes that can take seconds to walk, so they share one
-/// fetch with a short freshness window instead of re-walking on every mount.
-const STORAGE_TTL_MS = 30_000;
-
 export type StorageInfo = {
   shared: SharedStatus | null;
   driver: DriverCache | null;
@@ -51,7 +47,6 @@ export function useLauncher() {
   const autoChecked = useRef(false);
   const [storageLoading, setStorageLoading] = useState(false);
   const storageRef = useRef<StorageInfo>({ shared: null, driver: null, cache: null });
-  const storageAt = useRef(0);
   const storageInflight = useRef<Promise<StorageInfo> | null>(null);
 
   const toast = useCallback((kind: ToastKind, text: string) => {
@@ -80,23 +75,21 @@ export function useLauncher() {
     }, 160);
   }, [refresh]);
 
-  /// One fetch for the three storage panes. Concurrent callers share the same
-  /// promise and a fresh result is reused for [`STORAGE_TTL_MS`], so clicking
-  /// between Settings tabs never queues another multi-GB folder walk.
+  /// One fetch for the three storage panes, always live: only the folder sizes
+  /// are expensive, and the backend already memoises those for 30s. Callers that
+  /// overlap share the same promise, so a remount cannot queue a second walk.
   const loadStorageInfo = useCallback(async (force = false): Promise<StorageInfo> => {
     if (storageInflight.current) return storageInflight.current;
-    if (!force && Date.now() - storageAt.current < STORAGE_TTL_MS) return storageRef.current;
 
     setStorageLoading(true);
     const run = (async () => {
       const [shared, driver, cache] = await Promise.all([
         api.sharedSaves().catch(() => null),
-        api.driverCacheInfo().catch(() => null),
-        api.cacheReport().catch(() => null),
+        api.driverCacheInfo(force).catch(() => null),
+        api.cacheReport(force).catch(() => null),
       ]);
       const next: StorageInfo = { shared, driver, cache };
       storageRef.current = next;
-      storageAt.current = Date.now();
       return next;
     })();
 
@@ -107,10 +100,6 @@ export function useLauncher() {
       storageInflight.current = null;
       setStorageLoading(false);
     }
-  }, []);
-
-  const invalidateStorage = useCallback(() => {
-    storageAt.current = 0;
   }, []);
 
   useEffect(() => {
@@ -236,11 +225,10 @@ export function useLauncher() {
           delete next[id];
           return next;
         });
-        invalidateStorage();
         await refresh();
       }
     },
-    [invalidateStorage, refresh, toast],
+    [refresh, toast],
   );
 
   // First-run tour: open once when the saved config has not seen it yet.
@@ -332,13 +320,12 @@ export function useLauncher() {
       try {
         await api.uninstall(id);
         toast("info", "Runner removed.");
-        invalidateStorage();
         await refresh();
       } catch (error) {
         toast("error", errorText(error));
       }
     },
-    [invalidateStorage, refresh, toast],
+    [refresh, toast],
   );
 
   const checkUpdates = useCallback(
@@ -389,14 +376,13 @@ export function useLauncher() {
       try {
         const freed = await api.clearCache(id);
         toast("success", `Shader cache cleared (${bytes(freed)} freed).`);
-        invalidateStorage();
         return true;
       } catch (error) {
         toast("error", errorText(error));
         return false;
       }
     },
-    [invalidateStorage, toast],
+    [toast],
   );
 
   const dismissCrash = useCallback(() => setCrash(null), []);
@@ -424,7 +410,6 @@ export function useLauncher() {
         const report = await api.moveDataFolder(target);
         await refresh();
         await refreshDisk(report.to);
-        invalidateStorage();
         toast("success", `Moved ${bytes(report.movedBytes)} to ${report.to}.`);
         return report;
       } catch (error) {
@@ -434,7 +419,7 @@ export function useLauncher() {
         setMoving(null);
       }
     },
-    [invalidateStorage, refresh, refreshDisk, toast],
+    [refresh, refreshDisk, toast],
   );
 
   const seedLog = useCallback((id: string, lines: string[]) => {
@@ -479,7 +464,6 @@ export function useLauncher() {
     moving,
     storageLoading,
     loadStorageInfo,
-    invalidateStorage,
     refresh,
     saveSettings,
     applyRecommendation,

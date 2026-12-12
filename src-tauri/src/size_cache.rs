@@ -49,13 +49,6 @@ pub fn scan(path: &Path, force: bool) -> DirScan {
     fresh
 }
 
-/// Drops one folder's measurement.
-pub fn invalidate(path: &Path) {
-    if let Ok(mut map) = store().lock() {
-        map.remove(&key(path));
-    }
-}
-
 /// Drops every measurement. Call after anything that moves, installs or deletes
 /// files, so the panes cannot show a stale total.
 pub fn invalidate_all() {
@@ -85,7 +78,7 @@ mod tests {
         assert_eq!(scan(&dir, false).bytes, 100, "cached value must be reused");
         assert_eq!(scan(&dir, true).bytes, 150, "force must re-walk");
 
-        invalidate(&dir);
+        invalidate_all();
         assert_eq!(scan(&dir, false).bytes, 150);
         let _ = std::fs::remove_dir_all(&dir);
     }
