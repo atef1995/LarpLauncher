@@ -468,15 +468,21 @@ pub async fn uninstall_runner(
     Ok(())
 }
 
+/// Only an installed, launcher-managed runner can be out of date. An adopted
+/// folder belongs to another launcher, which is the one that updates it (the
+/// card already hides its Update button), so it must not inflate the badge.
+fn update_available(latest: &str, installed: &str, adopted: bool) -> bool {
+    !adopted && !installed.is_empty() && install::is_newer(latest, installed)
+}
+
 #[tauri::command]
 pub async fn check_updates(state: State<'_, AppState>) -> Result<Vec<UpdateInfo>, String> {
     let mut out = Vec::new();
     for p in catalog::profiles() {
-        let installed = state.record(&p.id).tag;
+        let record = state.record(&p.id);
         match install::latest_tag(&state.client, &p).await {
             Ok(Some(tag)) => out.push(UpdateInfo {
-                // Only an installed runner can be "out of date".
-                has_update: !installed.is_empty() && install::is_newer(&tag, &installed),
+                has_update: update_available(&tag, &record.tag, record.source == "adopted"),
                 id: p.id,
                 latest_tag: Some(tag),
                 error: None,
@@ -878,4 +884,17 @@ pub async fn move_data_folder(
         moved_bytes: moved,
         free_bytes: free,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adopted_installs_do_not_report_updates() {
+        // The launcher that owns an adopted folder is the one that updates it.
+        assert!(!update_available("v1.4.0", "v1.3.0", true));
+        assert!(update_available("v1.4.0", "v1.3.0", false));
+        assert!(!update_available("v1.4.0", "", false));
+    }
 }
