@@ -24,6 +24,7 @@ export function Sidebar({
   appVersion,
   appUpdate,
   onInstallUpdate,
+  activeRunner,
 }: {
   page: Page;
   onNavigate: (page: Page) => void;
@@ -34,6 +35,7 @@ export function Sidebar({
   appVersion: string;
   appUpdate: AppUpdate | null;
   onInstallUpdate: (url: string) => void;
+  activeRunner: string | null;
 }) {
   return (
     <aside className="flex w-[232px] shrink-0 flex-col border-r border-border bg-card/60 px-3 py-4">
@@ -104,6 +106,24 @@ export function Sidebar({
       </nav>
 
       <div className="mt-auto space-y-3">
+        <button
+          type="button"
+          data-tour="active-runner"
+          onClick={() => onNavigate("runners")}
+          title={activeRunner ? `Mods install into ${activeRunner}` : undefined}
+          className="flex w-full items-center gap-2 rounded-lg border border-border bg-card/50 px-3 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="text-[10.5px] uppercase tracking-wide text-muted-foreground">
+            Active
+          </span>
+          <Badge
+            variant={activeRunner ? "default" : "outline"}
+            className="ml-auto max-w-[128px] px-1.5 py-0 text-[10.5px]"
+          >
+            <span className="truncate">{activeRunner ?? "none"}</span>
+          </Badge>
+        </button>
+
         <div className="rounded-lg border border-border bg-card/70 p-3">
           <div className="flex items-center justify-between text-[10.5px] uppercase tracking-wide text-muted-foreground">
             <span>Runners</span>

@@ -50,3 +50,28 @@ test("the mods browser lists the catalogue, filters by search and switches sort"
     await app.close();
   }
 });
+
+test("mods go into the active runner, which the sidebar names", async () => {
+  // VODKA is the runner Play uses here, so it is the one that takes mods; a
+  // second runner is installed to prove mods do not follow "any installed one".
+  const app = await launchApp({
+    config: { selectedRunner: "vodka" },
+    runners: [
+      { id: "larp-nvidia", entry: "series-x.cmd" },
+      { id: "vodka", entry: "vodka.exe" },
+    ],
+  });
+  try {
+    const { page } = app;
+
+    const badge = page.locator('[data-tour="active-runner"]');
+    await expect(badge).toContainText("VODKA");
+    await expect(badge).toHaveAttribute("title", "Mods install into VODKA");
+
+    await page.getByRole("button", { name: "Mods", exact: true }).click();
+    await expect(page.getByText(/Installs into VODKA's folder/)).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("article[data-mod-id]").first()).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await app.close();
+  }
+});

@@ -18,6 +18,7 @@ const TABS: Array<{ value: ModSort; label: string }> = [
 export function Mods({ launcher }: { launcher: Launcher }) {
   const {
     boot,
+    activeRunner,
     mods,
     modsSort,
     setSort,
@@ -30,10 +31,14 @@ export function Mods({ launcher }: { launcher: Launcher }) {
   } = launcher;
   const [query, setQuery] = useState("");
 
-  // Mods install into one runner: the one Play uses, else any installed one.
-  const runner =
-    boot?.runners.find((item) => item.id === boot.config.selectedRunner) ??
-    boot?.runners.find((item) => item.installed);
+  // Mods always install into the active runner — the one Play uses — so a mod
+  // can never land in a runner the user is not playing. If that runner is not
+  // installed yet, fall back to one that is rather than erroring on load.
+  const installed = useMemo(
+    () => boot?.runners.filter((item) => item.installed) ?? [],
+    [boot],
+  );
+  const runner = activeRunner?.installed ? activeRunner : installed[0];
 
   useEffect(() => {
     if (runner) void loadMods(runner.id, modsSort);

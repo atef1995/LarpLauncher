@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { toast as sonner } from "sonner";
 import { api, errorText } from "./api";
@@ -516,6 +516,15 @@ export function useLauncher() {
     });
   }, []);
 
+  // The runner Play uses: mods install into it, and the sidebar names it.
+  const activeRunner = useMemo(() => {
+    if (!boot) return undefined;
+    return (
+      boot.runners.find((item) => item.id === boot.config.selectedRunner) ??
+      boot.runners.find((item) => item.installed)
+    );
+  }, [boot]);
+
   // Is there a newer launcher? One check per session; failures stay silent.
   const checkAppUpdate = useCallback(async () => {
     try {
@@ -552,6 +561,7 @@ export function useLauncher() {
 
   return {
     boot,
+    activeRunner,
     fatal,
     logs,
     progress,

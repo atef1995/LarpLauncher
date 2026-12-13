@@ -62,6 +62,7 @@ export default function App() {
             appVersion={launcher.boot.appVersion}
             appUpdate={launcher.appUpdate}
             onInstallUpdate={(url) => void launcher.openUrl(url)}
+            activeRunner={launcher.activeRunner?.name ?? null}
           />
           <main className="relative flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
             {page === "home" && <Home launcher={launcher} onNavigate={setPage} />}
