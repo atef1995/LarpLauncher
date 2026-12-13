@@ -122,10 +122,6 @@ pub fn asset_matches(name: &str, include: &str, exclude: &str) -> bool {
 }
 
 impl RunnerProfile {
-    pub fn matches_asset(&self, name: &str, include: &str) -> bool {
-        asset_matches(name, include, &self.asset_exclude)
-    }
-
     pub fn entry_point(&self, console_mode: &str) -> &str {
         match console_mode {
             "s" if !self.launch.exe_s.is_empty() => &self.launch.exe_s,
@@ -146,19 +142,22 @@ mod tests {
     #[test]
     fn larp_asset_matching_accepts_both_naming_schemes() {
         let p = profile("larp-nvidia");
-        assert!(p.matches_asset("larp-v1.3.0-windows-FULL.zip", &p.asset_include));
-        assert!(p.matches_asset("larp-v1.1.11-windows-nvidia-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-linux-linux-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-amd-windows-amd-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-windows-FULL.zip", &p.update_include));
-        assert!(p.matches_asset("larp-v1.3.0-windows-UPDATE.zip", &p.update_include));
+        let full = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        let update = |name: &str| asset_matches(name, &p.update_include, &p.asset_exclude);
+        assert!(full("larp-v1.3.0-windows-FULL.zip"));
+        assert!(full("larp-v1.1.11-windows-nvidia-FULL.zip"));
+        assert!(!full("larp-v1.3.0-linux-linux-FULL.zip"));
+        assert!(!full("larp-v1.3.0-amd-windows-amd-FULL.zip"));
+        assert!(!update("larp-v1.3.0-windows-FULL.zip"));
+        assert!(update("larp-v1.3.0-windows-UPDATE.zip"));
     }
 
     #[test]
     fn revictory_ignores_the_pdb() {
         let p = profile("revictory");
-        assert!(p.matches_asset("victory.exe", &p.asset_include));
-        assert!(!p.matches_asset("victory.pdb", &p.asset_include));
+        let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        assert!(matches("victory.exe"));
+        assert!(!matches("victory.pdb"));
     }
 
     #[test]
