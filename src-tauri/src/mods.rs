@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::util;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Repo stats are re-read after this long.
@@ -164,6 +164,82 @@ pub async fn collect_stats(st: &AppState, refresh: bool) -> StatsCache {
     cache
 }
 
+/// Everything one installed mod put into one runner folder.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModRecord {
+    pub tag: String,
+    pub installed_at: String,
+    /// Files this mod added. Removal deletes these.
+    pub created: Vec<String>,
+    /// Files that already existed and were overwritten (backed up first).
+    pub replaced: Vec<String>,
+}
+
+/// `<data root>/mods-state.json`: `{ "runners": { "<runner id>": { "<mod id>": … } } }`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Manifest {
+    pub runners: BTreeMap<String, BTreeMap<String, ModRecord>>,
+}
+
+impl Manifest {
+    pub fn path(root: &Path) -> PathBuf {
+        root.join("mods-state.json")
+    }
+
+    pub fn load(root: &Path) -> Self {
+        std::fs::read_to_string(Self::path(root))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, root: &Path) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        util::atomic_write(&Self::path(root), &json).map_err(|e| format!("save mods-state: {e}"))
+    }
+
+    pub fn get(&self, runner: &str, id: &str) -> Option<&ModRecord> {
+        self.runners.get(runner).and_then(|m| m.get(id))
+    }
+
+    pub fn set(&mut self, runner: &str, id: &str, record: ModRecord) {
+        self.runners
+            .entry(runner.to_string())
+            .or_default()
+            .insert(id.to_string(), record);
+    }
+
+    pub fn remove(&mut self, runner: &str, id: &str) -> Option<ModRecord> {
+        let removed = self.runners.get_mut(runner).and_then(|m| m.remove(id));
+        if self
+            .runners
+            .get(runner)
+            .map(|m| m.is_empty())
+            .unwrap_or(false)
+        {
+            self.runners.remove(runner);
+        }
+        removed
+    }
+
+    /// Every file another installed mod also claims, so removal never deletes a
+    /// path a second mod depends on.
+    pub fn claimed_by_others(&self, runner: &str, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if let Some(all) = self.runners.get(runner) {
+            for (other, record) in all {
+                if other == id {
+                    continue;
+                }
+                out.extend(record.created.iter().cloned());
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +265,42 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), mods.len(), "duplicate ids in mods.json");
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ll-mods-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn records_survive_a_round_trip_and_are_per_runner() {
+        let root = temp("state");
+        let st = Manifest::load(&root);
+        assert!(st.get("larp-nvidia", "kerosene").is_none());
+
+        let mut st = Manifest::load(&root);
+        st.set(
+            "larp-nvidia",
+            "kerosene",
+            ModRecord {
+                tag: "v1".into(),
+                installed_at: "2026-12-13T00:00:00Z".into(),
+                created: vec!["mods/Riptide.asi".into()],
+                replaced: vec!["bin/xinput1_4.dll".into()],
+            },
+        );
+        st.save(&root).unwrap();
+
+        let reloaded = Manifest::load(&root);
+        let rec = reloaded.get("larp-nvidia", "kerosene").expect("record");
+        assert_eq!(rec.tag, "v1");
+        assert_eq!(rec.created, vec!["mods/Riptide.asi".to_string()]);
+        assert_eq!(rec.replaced, vec!["bin/xinput1_4.dll".to_string()]);
+        // Another runner is untouched.
+        assert!(reloaded.get("revictory", "kerosene").is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn view(name: &str, stars: u64, created: &str) -> ModView {
