@@ -12,6 +12,8 @@ import type {
   HardwareReply,
   LogEntry,
   LogLine,
+  ModSort,
+  ModView,
   MoveProgress,
   MoveReport,
   ProgressEvent,
@@ -36,6 +38,10 @@ export function useLauncher() {
   const [logs, setLogs] = useState<Record<string, LogEntry[]>>({});
   const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
   const [updates, setUpdates] = useState<Record<string, UpdateInfo>>({});
+  const [mods, setMods] = useState<ModView[]>([]);
+  const [modsSort, setSort] = useState<ModSort>("popular");
+  const [modsLoading, setModsLoading] = useState(false);
+  const [modBusy, setModBusy] = useState<Record<string, boolean>>({});
   const [checking, setChecking] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [crash, setCrash] = useState<CrashReport | null>(null);
@@ -328,6 +334,81 @@ export function useLauncher() {
     [refresh, toast],
   );
 
+  const loadMods = useCallback(
+    async (runnerId: string, sort: ModSort = modsSort, refresh = false) => {
+      if (!runnerId) {
+        setMods([]);
+        return;
+      }
+      setModsLoading(true);
+      try {
+        setMods(await api.mods(runnerId, sort, refresh));
+      } catch (error) {
+        setMods([]);
+        toast("error", errorText(error));
+      } finally {
+        setModsLoading(false);
+      }
+    },
+    [modsSort, toast],
+  );
+
+  /// One place to hold a mod's in-flight flag, so install and remove cannot
+  /// leave a card spinning forever.
+  const withModBusy = useCallback(
+    async (modId: string, run: () => Promise<unknown>, after?: () => Promise<void>) => {
+      setModBusy((current) => ({ ...current, [modId]: true }));
+      try {
+        await run();
+        if (after) await after();
+      } finally {
+        setModBusy((current) => {
+          const next = { ...current };
+          delete next[modId];
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  const installMod = useCallback(
+    async (runnerId: string, modId: string) =>
+      withModBusy(
+        modId,
+        async () => {
+          const tag = await api.installMod(runnerId, modId);
+          toast("success", `Mod installed (${tag}). Close and reopen the runner to load it.`);
+        },
+        () => loadMods(runnerId, modsSort),
+      ).catch((error) => toast("error", errorText(error))),
+    [loadMods, modsSort, toast, withModBusy],
+  );
+
+  const uninstallMod = useCallback(
+    async (runnerId: string, modId: string) =>
+      withModBusy(
+        modId,
+        async () => {
+          const touched = await api.uninstallMod(runnerId, modId);
+          toast("info", `Mod removed (${touched} file${touched === 1 ? "" : "s"}).`);
+        },
+        () => loadMods(runnerId, modsSort),
+      ).catch((error) => toast("error", errorText(error))),
+    [loadMods, modsSort, toast, withModBusy],
+  );
+
+  const openUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openUrl(url);
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [toast],
+  );
+
   const checkUpdates = useCallback(
     async (silent = false) => {
       setChecking(true);
@@ -458,6 +539,15 @@ export function useLauncher() {
     progress,
     updates,
     checking,
+    mods,
+    modsSort,
+    setSort,
+    modsLoading,
+    modBusy,
+    loadMods,
+    installMod,
+    uninstallMod,
+    openUrl,
     crash,
     hardware,
     disk,
