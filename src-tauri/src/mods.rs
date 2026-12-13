@@ -340,6 +340,79 @@ pub fn install_archive(
     Ok(outcome)
 }
 
+/// True when every file the record claims is still in the runner folder.
+pub fn is_intact(runner_root: &Path, record: &ModRecord) -> bool {
+    record
+        .created
+        .iter()
+        .chain(record.replaced.iter())
+        .all(|rel| runner_root.join(rel).exists())
+}
+
+/// Deletes the files this mod created (skipping any another installed mod also
+/// claims, which `claimed` lists), restores the backups of files it overwrote,
+/// and prunes folders it leaves empty. Returns how many files it deleted or
+/// restored.
+///
+/// Never uses `remove_dir_all` on a runner subfolder: `bin/`, `mods/` and
+/// friends belong to the runner too.
+pub fn remove_installed(
+    runner_root: &Path,
+    backup_root: &Path,
+    mod_id: &str,
+    record: &ModRecord,
+    claimed: &[String],
+) -> Result<usize, String> {
+    let mut touched = 0usize;
+    for rel in &record.created {
+        if claimed.iter().any(|other| other == rel) {
+            continue;
+        }
+        let target = runner_root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        match std::fs::remove_file(&target) {
+            Ok(()) => {
+                touched += 1;
+                prune_empty_parents(&target, runner_root);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("remove {}: {e}", target.display())),
+        }
+    }
+
+    for rel in &record.replaced {
+        let backup = backup_root
+            .join(mod_id)
+            .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !backup.is_file() {
+            continue; // nothing was backed up
+        }
+        let target = runner_root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&backup, &target).map_err(|e| format!("restore {}: {e}", target.display()))?;
+        touched += 1;
+    }
+
+    // The backup folder goes with the record.
+    let _ = std::fs::remove_dir_all(backup_root.join(mod_id));
+    Ok(touched)
+}
+
+/// Removes now-empty folders from `path` upwards, never touching `stop_at`.
+fn prune_empty_parents(path: &Path, stop_at: &Path) {
+    let mut current = path.parent();
+    while let Some(dir) = current {
+        if dir == stop_at || !dir.starts_with(stop_at) {
+            break;
+        }
+        if std::fs::remove_dir(dir).is_err() {
+            break; // not empty: stop climbing
+        }
+        current = dir.parent();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +576,87 @@ mod tests {
             std::fs::read(runner.join("bin").join("hook.dll")).unwrap(),
             b"v2"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removal_deletes_only_what_the_mod_added_and_restores_overwrites() {
+        let root = temp("remove");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(runner.join("bin")).unwrap();
+        std::fs::write(runner.join("bin").join("hook.dll"), b"stock").unwrap();
+        std::fs::write(runner.join("series-x.cmd"), b"run").unwrap();
+        let backups = root.join("mod-backups");
+        let archive = root.join("mod.zip");
+        write_zip(
+            &archive,
+            &[("bin/hook.dll", b"modded"), ("mods/Riptide.asi", b"asi")],
+        );
+
+        let out = install_archive(&runner, &archive, &backups, &kerosene()).unwrap();
+        let record = ModRecord {
+            tag: "v1".into(),
+            installed_at: util::now_iso(),
+            created: out.created.clone(),
+            replaced: out.replaced.clone(),
+        };
+
+        let removed = remove_installed(&runner, &backups, "kerosene", &record, &[]).unwrap();
+
+        // One file deleted (mods/Riptide.asi) + one restored (bin/hook.dll).
+        assert_eq!(removed, 2);
+        assert!(!runner.join("mods").join("Riptide.asi").exists());
+        // The overwritten DLL is back to the runner's own copy.
+        assert_eq!(
+            std::fs::read(runner.join("bin").join("hook.dll")).unwrap(),
+            b"stock"
+        );
+        // The runner's own files are untouched and the empty mods/ folder is gone.
+        assert_eq!(std::fs::read(runner.join("series-x.cmd")).unwrap(), b"run");
+        assert!(!runner.join("mods").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removal_keeps_a_file_another_installed_mod_also_created() {
+        let root = temp("shared");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(runner.join("mods")).unwrap();
+        std::fs::write(runner.join("mods").join("shared.asi"), b"x").unwrap();
+        let backups = root.join("mod-backups");
+        let record = ModRecord {
+            created: vec!["mods/shared.asi".into()],
+            ..Default::default()
+        };
+
+        let removed = remove_installed(
+            &runner,
+            &backups,
+            "kerosene",
+            &record,
+            &["mods/shared.asi".to_string()],
+        )
+        .unwrap();
+
+        assert_eq!(removed, 0);
+        assert!(runner.join("mods").join("shared.asi").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_runner_update_that_removed_the_files_shows_up_as_needs_reinstall() {
+        let root = temp("stale");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(&runner).unwrap();
+        std::fs::write(runner.join("present.dll"), b"x").unwrap();
+        let record = ModRecord {
+            created: vec!["present.dll".into(), "gone.asi".into()],
+            ..Default::default()
+        };
+
+        assert!(!is_intact(&runner, &record));
+        std::fs::write(runner.join("gone.asi"), b"x").unwrap();
+        assert!(is_intact(&runner, &record));
         let _ = std::fs::remove_dir_all(&root);
     }
 
