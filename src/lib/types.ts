@@ -247,3 +247,25 @@ export type MoveReport = {
 };
 
 export type MoveProgress = { done: number; total: number };
+
+export type ModView = {
+  id: string;
+  name: string;
+  author: string;
+  summary: string;
+  repo: string;
+  homepage: string;
+  tags: string[];
+  /** GitHub stars — the only popularity signal this stack has. */
+  stars: number;
+  /** ISO-8601 repo creation date; "Newest" sorts on this. */
+  created: string;
+  installed: boolean;
+  /** Installed before, but its files are gone (a runner update wiped them). */
+  needsReinstall: boolean;
+  installedTag: string;
+  /** Runner folder the mod installs into; empty when that runner is missing. */
+  path: string;
+};
+
+export type ModSort = "popular" | "new" | "name";
