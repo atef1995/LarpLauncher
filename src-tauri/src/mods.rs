@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, State};
 
 /// Repo stats are re-read after this long.
 pub const STATS_TTL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -413,6 +414,242 @@ fn prune_empty_parents(path: &Path, stop_at: &Path) {
     }
 }
 
+async fn download_asset(
+    client: &reqwest::Client,
+    asset: &crate::install::GhAsset,
+    dest: &Path,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut resp = client
+        .get(&asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| format!("could not reach GitHub: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub returned HTTP {} for {}.",
+            resp.status(),
+            asset.name
+        ));
+    }
+    if !asset.name.to_ascii_lowercase().ends_with(".zip") {
+        return Err(format!(
+            "{} is not a zip archive, so the launcher cannot install it.",
+            asset.name
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = tokio::fs::File::create(dest)
+        .await
+        .map_err(|e| format!("create {}: {e}", dest.display()))?;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+
+    // GitHub publishes sha256 digests for recent assets; use it when present.
+    if let Some(digest) = &asset.digest {
+        if let Some(expected) = digest.strip_prefix("sha256:") {
+            let actual = util::sha256_file(dest)?;
+            if !actual.eq_ignore_ascii_case(expected) {
+                let _ = std::fs::remove_file(dest);
+                return Err(
+                    "Checksum mismatch: the download does not match GitHub's published hash. Deleted it."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn find_mod(id: &str) -> Result<ModProfile, String> {
+    profiles()
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| format!("Unknown mod: {id}"))
+}
+
+fn runner_root(st: &AppState, runner_id: &str) -> Result<PathBuf, String> {
+    let install = st.install_dir(runner_id);
+    if !install.is_dir() {
+        return Err(format!(
+            "Install the {runner_id} runner before adding mods."
+        ));
+    }
+    Ok(install)
+}
+
+#[tauri::command]
+pub async fn mods_catalog(
+    state: State<'_, AppState>,
+    runner_id: String,
+    sort: String,
+    refresh: Option<bool>,
+) -> Result<Vec<ModView>, String> {
+    let install = state.install_dir(&runner_id);
+    let installed_runner = install.is_dir();
+    let manifest = Manifest::load(&state.data_root());
+    let stats = collect_stats(&state, refresh.unwrap_or(false)).await;
+
+    let mut out: Vec<ModView> = profiles()
+        .into_iter()
+        .map(|p| {
+            let s = stats.mods.get(&p.id).cloned().unwrap_or_default();
+            let record = manifest.get(&runner_id, &p.id);
+            let intact = record.map(|r| is_intact(&install, r)).unwrap_or(false);
+            ModView {
+                installed: record.is_some() && intact,
+                needs_reinstall: record.is_some() && !intact,
+                installed_tag: record.map(|r| r.tag.clone()).unwrap_or_default(),
+                path: if installed_runner {
+                    install.to_string_lossy().to_string()
+                } else {
+                    String::new()
+                },
+                id: p.id,
+                name: p.name,
+                author: p.author,
+                summary: p.summary,
+                repo: p.repo,
+                homepage: p.homepage,
+                tags: p.tags,
+                stars: s.stars,
+                created: s.created,
+            }
+        })
+        .collect();
+    arrange(&mut out, &sort);
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn install_mod(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runner_id: String,
+    mod_id: String,
+) -> Result<String, String> {
+    let profile = find_mod(&mod_id)?;
+    let root = runner_root(&state, &runner_id)?;
+    // Windows keeps the loaded DLLs locked; a failure here would be half-applied.
+    if state.pid_of(&runner_id).is_some() {
+        return Err("Close the runner before installing a mod.".to_string());
+    }
+
+    let (tag, asset) = crate::install::resolve_asset(
+        &state.client,
+        &profile.repo,
+        &profile.asset_include,
+        &profile.asset_exclude,
+    )
+    .await?;
+    state.emit_log(
+        &app,
+        &runner_id,
+        &format!(
+            "Mod {}: release {tag}, downloading {}",
+            profile.name, asset.name
+        ),
+        "launcher",
+    );
+
+    let downloads = state.downloads_dir();
+    std::fs::create_dir_all(&downloads)
+        .map_err(|e| format!("create {}: {e}", downloads.display()))?;
+    let download = downloads.join(format!("mod-{}-{}", profile.id, asset.name));
+
+    let result = async {
+        download_asset(&state.client, &asset, &download).await?;
+        let backups = state.data_root().join("mod-backups");
+        install_archive(&root, &download, &backups, &profile)
+    }
+    .await;
+    let _ = std::fs::remove_file(&download);
+    let outcome = result?;
+
+    let mut manifest = Manifest::load(&state.data_root());
+    manifest.set(
+        &runner_id,
+        &profile.id,
+        ModRecord {
+            tag: tag.clone(),
+            installed_at: util::now_iso(),
+            created: outcome.created.clone(),
+            replaced: outcome.replaced.clone(),
+        },
+    );
+    manifest.save(&state.data_root())?;
+
+    state.launcher_log(&format!(
+        "mod install id={} runner={runner_id} tag={tag} created={} replaced={}",
+        profile.id,
+        outcome.created.len(),
+        outcome.replaced.len()
+    ));
+    state.emit_log(
+        &app,
+        &runner_id,
+        &format!(
+            "Mod {} installed: {} file(s) added, {} replaced.",
+            profile.name,
+            outcome.created.len(),
+            outcome.replaced.len()
+        ),
+        "launcher",
+    );
+    Ok(tag)
+}
+
+#[tauri::command]
+pub async fn uninstall_mod(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runner_id: String,
+    mod_id: String,
+) -> Result<usize, String> {
+    let root = runner_root(&state, &runner_id)?;
+    let mut manifest = Manifest::load(&state.data_root());
+    let record = manifest
+        .remove(&runner_id, &mod_id)
+        .ok_or_else(|| "That mod is not installed for this runner.".to_string())?;
+    let claimed = manifest.claimed_by_others(&runner_id, &mod_id);
+    let backups = state.data_root().join("mod-backups");
+    let touched = remove_installed(&root, &backups, &mod_id, &record, &claimed)?;
+    manifest.save(&state.data_root())?;
+    state.launcher_log(&format!("mod remove id={mod_id} runner={runner_id}"));
+    state.emit_log(
+        &app,
+        &runner_id,
+        &format!("Mod {mod_id} removed ({touched} file(s))."),
+        "launcher",
+    );
+    Ok(touched)
+}
+
+/// Only http(s) is opened: `cmd /C start` would happily run anything else.
+pub fn valid_link(url: &str) -> bool {
+    let url = url.trim();
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.contains('"')
+        && !url.contains(' ')
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    if !valid_link(&url) {
+        return Err(format!("Refusing to open {url}."));
+    }
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", url.trim()])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the browser: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,6 +895,16 @@ mod tests {
         std::fs::write(runner.join("gone.asi"), b"x").unwrap();
         assert!(is_intact(&runner, &record));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_http_links_are_handed_to_the_shell() {
+        assert!(valid_link("https://github.com/ACDevkit/Kerosene"));
+        assert!(valid_link("http://example.com/a"));
+        assert!(!valid_link("file:///C:/Windows/System32/calc.exe"));
+        assert!(!valid_link("calc.exe"));
+        assert!(!valid_link("https://example.com/a\" & calc"));
+        assert!(!valid_link(""));
     }
 
     fn view(name: &str, stars: u64, created: &str) -> ModView {
