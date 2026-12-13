@@ -7,6 +7,7 @@ mod hardware;
 mod install;
 mod driver_cache;
 mod migrate;
+mod mods;
 mod shared;
 mod process;
 mod runner_settings;
