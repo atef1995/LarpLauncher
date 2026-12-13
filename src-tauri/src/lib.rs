@@ -7,12 +7,14 @@ mod hardware;
 mod install;
 mod driver_cache;
 mod migrate;
+mod mods;
 mod shared;
 mod process;
 mod runner_settings;
 mod size_cache;
 mod state;
 mod storage;
+mod update;
 mod util;
 
 use tauri::Manager;
@@ -65,6 +67,7 @@ pub fn run() {
             commands::stop_runner,
             commands::uninstall_runner,
             commands::check_updates,
+            update::app_update,
             commands::open_folder,
             commands::read_logs,
             commands::runner_disk,
@@ -78,6 +81,10 @@ pub fn run() {
             commands::clear_cache,
             commands::disk_info,
             commands::move_data_folder,
+            mods::mods_catalog,
+            mods::install_mod,
+            mods::uninstall_mod,
+            mods::open_url,
             migrate::scan_installs,
             migrate::inspect_install,
             migrate::import_install,

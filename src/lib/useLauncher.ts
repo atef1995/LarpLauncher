@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { toast as sonner } from "sonner";
 import { api, errorText } from "./api";
 import { bytes } from "./format";
 import type {
+  AppUpdate,
   Bootstrap,
   CacheReport,
   CrashReport,
@@ -12,6 +13,8 @@ import type {
   HardwareReply,
   LogEntry,
   LogLine,
+  ModSort,
+  ModView,
   MoveProgress,
   MoveReport,
   ProgressEvent,
@@ -36,6 +39,11 @@ export function useLauncher() {
   const [logs, setLogs] = useState<Record<string, LogEntry[]>>({});
   const [progress, setProgress] = useState<Record<string, ProgressEvent>>({});
   const [updates, setUpdates] = useState<Record<string, UpdateInfo>>({});
+  const [mods, setMods] = useState<ModView[]>([]);
+  const [modsSort, setSort] = useState<ModSort>("popular");
+  const [modsLoading, setModsLoading] = useState(false);
+  const [modBusy, setModBusy] = useState<Record<string, boolean>>({});
+  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [checking, setChecking] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [crash, setCrash] = useState<CrashReport | null>(null);
@@ -45,6 +53,7 @@ export function useLauncher() {
 
   const refreshTimer = useRef<number | null>(null);
   const autoChecked = useRef(false);
+  const appUpdateChecked = useRef(false);
   const [storageLoading, setStorageLoading] = useState(false);
   const storageRef = useRef<StorageInfo>({ shared: null, driver: null, cache: null });
   const storageInflight = useRef<Promise<StorageInfo> | null>(null);
@@ -328,6 +337,81 @@ export function useLauncher() {
     [refresh, toast],
   );
 
+  const loadMods = useCallback(
+    async (runnerId: string, sort: ModSort = modsSort, refresh = false) => {
+      if (!runnerId) {
+        setMods([]);
+        return;
+      }
+      setModsLoading(true);
+      try {
+        setMods(await api.mods(runnerId, sort, refresh));
+      } catch (error) {
+        setMods([]);
+        toast("error", errorText(error));
+      } finally {
+        setModsLoading(false);
+      }
+    },
+    [modsSort, toast],
+  );
+
+  /// One place to hold a mod's in-flight flag, so install and remove cannot
+  /// leave a card spinning forever.
+  const withModBusy = useCallback(
+    async (modId: string, run: () => Promise<unknown>, after?: () => Promise<void>) => {
+      setModBusy((current) => ({ ...current, [modId]: true }));
+      try {
+        await run();
+        if (after) await after();
+      } finally {
+        setModBusy((current) => {
+          const next = { ...current };
+          delete next[modId];
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  const installMod = useCallback(
+    async (runnerId: string, modId: string) =>
+      withModBusy(
+        modId,
+        async () => {
+          const tag = await api.installMod(runnerId, modId);
+          toast("success", `Mod installed (${tag}). Close and reopen the runner to load it.`);
+        },
+        () => loadMods(runnerId, modsSort),
+      ).catch((error) => toast("error", errorText(error))),
+    [loadMods, modsSort, toast, withModBusy],
+  );
+
+  const uninstallMod = useCallback(
+    async (runnerId: string, modId: string) =>
+      withModBusy(
+        modId,
+        async () => {
+          const touched = await api.uninstallMod(runnerId, modId);
+          toast("info", `Mod removed (${touched} file${touched === 1 ? "" : "s"}).`);
+        },
+        () => loadMods(runnerId, modsSort),
+      ).catch((error) => toast("error", errorText(error))),
+    [loadMods, modsSort, toast, withModBusy],
+  );
+
+  const openUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openUrl(url);
+      } catch (error) {
+        toast("error", errorText(error));
+      }
+    },
+    [toast],
+  );
+
   const checkUpdates = useCallback(
     async (silent = false) => {
       setChecking(true);
@@ -432,6 +516,30 @@ export function useLauncher() {
     });
   }, []);
 
+  // The runner Play uses: mods install into it, and the sidebar names it.
+  const activeRunner = useMemo(() => {
+    if (!boot) return undefined;
+    return (
+      boot.runners.find((item) => item.id === boot.config.selectedRunner) ??
+      boot.runners.find((item) => item.installed)
+    );
+  }, [boot]);
+
+  // Is there a newer launcher? One check per session; failures stay silent.
+  const checkAppUpdate = useCallback(async () => {
+    try {
+      setAppUpdate(await api.appUpdate());
+    } catch {
+      // Offline or rate-limited: no badge, no toast.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!boot || appUpdateChecked.current) return;
+    appUpdateChecked.current = true;
+    void checkAppUpdate();
+  }, [boot, checkAppUpdate]);
+
   // One automatic update check per session, when the user allows it.
   useEffect(() => {
     if (!boot || autoChecked.current) return;
@@ -453,11 +561,23 @@ export function useLauncher() {
 
   return {
     boot,
+    activeRunner,
     fatal,
     logs,
     progress,
     updates,
     checking,
+    appUpdate,
+    checkAppUpdate,
+    mods,
+    modsSort,
+    setSort,
+    modsLoading,
+    modBusy,
+    loadMods,
+    installMod,
+    uninstallMod,
+    openUrl,
     crash,
     hardware,
     disk,

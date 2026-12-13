@@ -98,29 +98,30 @@ pub fn profiles() -> Vec<RunnerProfile> {
     })
 }
 
-impl RunnerProfile {
-    pub fn matches_asset(&self, name: &str, include: &str) -> bool {
-        let name = name.to_ascii_lowercase();
-        if include.is_empty() {
-            return false;
-        }
-        let any = include.split('|').any(|alt| {
-            alt.split(',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .all(|token| name.contains(&token.to_ascii_lowercase()))
-        });
-        if !any {
-            return false;
-        }
-        !self
-            .asset_exclude
-            .split(',')
+/// Asset-name filter shared by the runner and mod catalogs. `|` separates
+/// alternatives; every `,`-separated token inside one alternative must appear.
+pub fn asset_matches(name: &str, include: &str, exclude: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if include.is_empty() {
+        return false;
+    }
+    let any = include.split('|').any(|alt| {
+        alt.split(',')
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .any(|token| name.contains(&token.to_ascii_lowercase()))
+            .all(|token| name.contains(&token.to_ascii_lowercase()))
+    });
+    if !any {
+        return false;
     }
+    !exclude
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .any(|token| name.contains(&token.to_ascii_lowercase()))
+}
 
+impl RunnerProfile {
     pub fn entry_point(&self, console_mode: &str) -> &str {
         match console_mode {
             "s" if !self.launch.exe_s.is_empty() => &self.launch.exe_s,
@@ -141,19 +142,22 @@ mod tests {
     #[test]
     fn larp_asset_matching_accepts_both_naming_schemes() {
         let p = profile("larp-nvidia");
-        assert!(p.matches_asset("larp-v1.3.0-windows-FULL.zip", &p.asset_include));
-        assert!(p.matches_asset("larp-v1.1.11-windows-nvidia-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-linux-linux-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-amd-windows-amd-FULL.zip", &p.asset_include));
-        assert!(!p.matches_asset("larp-v1.3.0-windows-FULL.zip", &p.update_include));
-        assert!(p.matches_asset("larp-v1.3.0-windows-UPDATE.zip", &p.update_include));
+        let full = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        let update = |name: &str| asset_matches(name, &p.update_include, &p.asset_exclude);
+        assert!(full("larp-v1.3.0-windows-FULL.zip"));
+        assert!(full("larp-v1.1.11-windows-nvidia-FULL.zip"));
+        assert!(!full("larp-v1.3.0-linux-linux-FULL.zip"));
+        assert!(!full("larp-v1.3.0-amd-windows-amd-FULL.zip"));
+        assert!(!update("larp-v1.3.0-windows-FULL.zip"));
+        assert!(update("larp-v1.3.0-windows-UPDATE.zip"));
     }
 
     #[test]
     fn revictory_ignores_the_pdb() {
         let p = profile("revictory");
-        assert!(p.matches_asset("victory.exe", &p.asset_include));
-        assert!(!p.matches_asset("victory.pdb", &p.asset_include));
+        let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        assert!(matches("victory.exe"));
+        assert!(!matches("victory.pdb"));
     }
 
     #[test]
@@ -163,5 +167,32 @@ mod tests {
         assert_eq!(p.entry_point("s"), "series-s.cmd");
         assert_eq!(p.entry_point("off"), "series-x.cmd");
     }
-}
 
+    #[test]
+    fn asset_matching_is_shared_by_runners_and_mods() {
+        assert!(asset_matches("SomeMod-v2-windows.zip", "windows", "linux"));
+        assert!(!asset_matches("SomeMod-v2-linux.zip", "windows", "linux"));
+        // '|' separates alternatives, ',' inside one alternative needs every token.
+        assert!(asset_matches("a-b-c.zip", "a|b", ""));
+        assert!(!asset_matches("a-c.zip", "a,b", ""));
+        // An empty include never matches, so a half-filled entry cannot grab anything.
+        assert!(!asset_matches("a-b-c.zip", "", ""));
+        // Kerosene ships victory and darner builds in the same release.
+        assert!(asset_matches(
+            "Kerosene-0.11.1-alpha-larp.zip",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+        assert!(!asset_matches(
+            "Kerosene-0.11.1-alpha-victory-darner.zip",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+        // The checksum list names the project but not the larp build.
+        assert!(!asset_matches(
+            "Kerosene-0.11.1-alpha-SHA256SUMS.txt",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+    }
+}

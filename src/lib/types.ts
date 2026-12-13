@@ -98,12 +98,24 @@ export type Bootstrap = {
   config: Config;
   runners: RunnerView[];
   paths: PathsView;
+  appVersion: string;
 };
 
 export type UpdateInfo = {
   id: string;
   latestTag: string | null;
   hasUpdate: boolean;
+  error: string | null;
+};
+
+export type AppUpdate = {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  installer: string;
+  published: string;
+  notes: string;
   error: string | null;
 };
 
@@ -247,3 +259,31 @@ export type MoveReport = {
 };
 
 export type MoveProgress = { done: number; total: number };
+
+export type ModView = {
+  id: string;
+  name: string;
+  author: string;
+  summary: string;
+  repo: string;
+  homepage: string;
+  tags: string[];
+  /** Install-time advice shown on the card. */
+  note: string;
+  /** GitHub stars — the only popularity signal this stack has. */
+  stars: number;
+  /** ISO-8601 repo creation date; "Newest" sorts on this. */
+  created: string;
+  installed: boolean;
+  /** Installed before, but its files are gone (a runner update wiped them). */
+  needsReinstall: boolean;
+  installedTag: string;
+  /** Runner folder the mod installs into; empty when that runner is missing. */
+  path: string;
+  /** "mod" or "runtime": a prerequisite is shown above the browser, not in it. */
+  role: string;
+  /** Runner paths this entry occupies once installed (prerequisites only). */
+  files: string[];
+};
+
+export type ModSort = "popular" | "new" | "name";

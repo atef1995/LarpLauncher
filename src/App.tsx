@@ -10,6 +10,7 @@ import { useLauncher } from "@/lib/useLauncher";
 import { runTour } from "@/lib/tour";
 import icon from "@/assets/icon.png";
 import { Home } from "@/pages/Home";
+import { Mods } from "@/pages/Mods";
 import { Runners } from "@/pages/Runners";
 import { Settings } from "@/pages/Settings";
 
@@ -58,10 +59,15 @@ export default function App() {
             installed={launcher.boot.runners.filter((runner) => runner.installed).length}
             total={launcher.boot.runners.length}
             updates={Object.values(launcher.updates).filter((item) => item.hasUpdate).length}
+            appVersion={launcher.boot.appVersion}
+            appUpdate={launcher.appUpdate}
+            onInstallUpdate={(url) => void launcher.openUrl(url)}
+            activeRunner={launcher.activeRunner?.name ?? null}
           />
           <main className="relative flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
             {page === "home" && <Home launcher={launcher} onNavigate={setPage} />}
             {page === "runners" && <Runners launcher={launcher} />}
+            {page === "mods" && <Mods launcher={launcher} />}
             {page === "settings" && <Settings launcher={launcher} />}
           </main>
           <Toaster />

@@ -49,7 +49,15 @@ async function waitForCdp(port: number, timeoutMs = 90_000): Promise<void> {
  * LARP_HOME, a fake game folder, no network needed. LARP_E2E skips the
  * single-instance guard so several isolated instances can run side by side.
  */
-export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: boolean }): Promise<TestApp> {
+export async function launchApp(setup?: {
+  game?: boolean;
+  dismissOnboarding?: boolean;
+  env?: Record<string, string>;
+  /** Merged into the seeded config.json (e.g. `selectedRunner`). */
+  config?: Record<string, unknown>;
+  /** Runner folders to seed before launch: an install is just its entry file. */
+  runners?: Array<{ id: string; entry: string }>;
+}): Promise<TestApp> {
   if (!fs.existsSync(EXE)) {
     throw new Error(`${EXE} is missing. Run "npm run e2e:build" first.`);
   }
@@ -62,13 +70,18 @@ export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: bo
   if (setup?.game !== false) {
     fs.writeFileSync(path.join(gameDir, "game_scarlett_master.exe"), "stub");
   }
+  for (const runner of setup?.runners ?? []) {
+    const dir = path.join(home, "LarpLauncher", "runners", runner.id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, runner.entry), "@echo off\r\n");
+  }
   if (setup?.dismissOnboarding !== false) {
     // The tour is covered by its own test; every other scenario starts past it.
     const homeRoot = path.join(home, "LarpLauncher");
     fs.mkdirSync(homeRoot, { recursive: true });
     fs.writeFileSync(
       path.join(homeRoot, "config.json"),
-      JSON.stringify({ onboardingDone: true }, null, 2),
+      JSON.stringify({ onboardingDone: true, ...setup?.config }, null, 2),
     );
   }
 
@@ -79,6 +92,7 @@ export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: bo
     LARP_E2E: "1",
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview2"),
+    ...setup?.env,
   };
   const child: ChildProcess = spawn(EXE, [], { env, stdio: "ignore" });
 

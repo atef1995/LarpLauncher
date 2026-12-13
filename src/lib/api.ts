@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AppUpdate,
   Bootstrap,
   CacheReport,
   Config,
@@ -8,6 +9,8 @@ import type {
   ForeignInstall,
   FrameGenStatus,
   HardwareReply,
+  ModSort,
+  ModView,
   MoveReport,
   RunnerSettings,
   SettingPatch,
@@ -48,8 +51,21 @@ export const api = {
 
   checkUpdates: () => invoke<UpdateInfo[]>("check_updates"),
 
+  appUpdate: () => invoke<AppUpdate>("app_update"),
+
   openFolder: (which: "install" | "logs" | "root" | "downloads" | "game" | "runners", id?: string) =>
     invoke<void>("open_folder", { id: id ?? null, which }),
+
+  mods: (runnerId: string, sort: ModSort, refresh = false) =>
+    invoke<ModView[]>("mods_catalog", { runnerId, sort, refresh }),
+
+  installMod: (runnerId: string, modId: string) =>
+    invoke<string>("install_mod", { runnerId, modId }),
+
+  uninstallMod: (runnerId: string, modId: string) =>
+    invoke<number>("uninstall_mod", { runnerId, modId }),
+
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
 
   readLogs: (id: string) => invoke<string[]>("read_logs", { id }),
 
