@@ -256,6 +256,8 @@ export type ModView = {
   repo: string;
   homepage: string;
   tags: string[];
+  /** Install-time advice shown on the card. */
+  note: string;
   /** GitHub stars — the only popularity signal this stack has. */
   stars: number;
   /** ISO-8601 repo creation date; "Newest" sorts on this. */

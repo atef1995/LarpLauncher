@@ -71,6 +71,8 @@ pub struct ModView {
     pub repo: String,
     pub homepage: String,
     pub tags: Vec<String>,
+    /// Install-time advice for the card ("close the runner first").
+    pub note: String,
     pub stars: u64,
     pub created: String,
     pub installed: bool,
@@ -517,6 +519,7 @@ pub async fn mods_catalog(
                 repo: p.repo,
                 homepage: p.homepage,
                 tags: p.tags,
+                note: p.note,
                 stars: s.stars,
                 created: s.created,
             }
@@ -916,6 +919,7 @@ mod tests {
             repo: String::new(),
             homepage: String::new(),
             tags: Vec::new(),
+            note: String::new(),
             stars,
             created: created.into(),
             installed: false,
