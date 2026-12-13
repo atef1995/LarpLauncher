@@ -98,27 +98,32 @@ pub fn profiles() -> Vec<RunnerProfile> {
     })
 }
 
-impl RunnerProfile {
-    pub fn matches_asset(&self, name: &str, include: &str) -> bool {
-        let name = name.to_ascii_lowercase();
-        if include.is_empty() {
-            return false;
-        }
-        let any = include.split('|').any(|alt| {
-            alt.split(',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .all(|token| name.contains(&token.to_ascii_lowercase()))
-        });
-        if !any {
-            return false;
-        }
-        !self
-            .asset_exclude
-            .split(',')
+/// Asset-name filter shared by the runner and mod catalogs. `|` separates
+/// alternatives; every `,`-separated token inside one alternative must appear.
+pub fn asset_matches(name: &str, include: &str, exclude: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if include.is_empty() {
+        return false;
+    }
+    let any = include.split('|').any(|alt| {
+        alt.split(',')
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .any(|token| name.contains(&token.to_ascii_lowercase()))
+            .all(|token| name.contains(&token.to_ascii_lowercase()))
+    });
+    if !any {
+        return false;
+    }
+    !exclude
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .any(|token| name.contains(&token.to_ascii_lowercase()))
+}
+
+impl RunnerProfile {
+    pub fn matches_asset(&self, name: &str, include: &str) -> bool {
+        asset_matches(name, include, &self.asset_exclude)
     }
 
     pub fn entry_point(&self, console_mode: &str) -> &str {
@@ -163,5 +168,32 @@ mod tests {
         assert_eq!(p.entry_point("s"), "series-s.cmd");
         assert_eq!(p.entry_point("off"), "series-x.cmd");
     }
-}
 
+    #[test]
+    fn asset_matching_is_shared_by_runners_and_mods() {
+        assert!(asset_matches("SomeMod-v2-windows.zip", "windows", "linux"));
+        assert!(!asset_matches("SomeMod-v2-linux.zip", "windows", "linux"));
+        // '|' separates alternatives, ',' inside one alternative needs every token.
+        assert!(asset_matches("a-b-c.zip", "a|b", ""));
+        assert!(!asset_matches("a-c.zip", "a,b", ""));
+        // An empty include never matches, so a half-filled entry cannot grab anything.
+        assert!(!asset_matches("a-b-c.zip", "", ""));
+        // Kerosene ships victory and darner builds in the same release.
+        assert!(asset_matches(
+            "Kerosene-0.11.1-alpha-larp.zip",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+        assert!(!asset_matches(
+            "Kerosene-0.11.1-alpha-victory-darner.zip",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+        // The checksum list names the project but not the larp build.
+        assert!(!asset_matches(
+            "Kerosene-0.11.1-alpha-SHA256SUMS.txt",
+            "kerosene,larp",
+            "victory,darner"
+        ));
+    }
+}
