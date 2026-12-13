@@ -10,6 +10,7 @@ import { useLauncher } from "@/lib/useLauncher";
 import { runTour } from "@/lib/tour";
 import icon from "@/assets/icon.png";
 import { Home } from "@/pages/Home";
+import { Mods } from "@/pages/Mods";
 import { Runners } from "@/pages/Runners";
 import { Settings } from "@/pages/Settings";
 
@@ -62,6 +63,7 @@ export default function App() {
           <main className="relative flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
             {page === "home" && <Home launcher={launcher} onNavigate={setPage} />}
             {page === "runners" && <Runners launcher={launcher} />}
+            {page === "mods" && <Mods launcher={launcher} />}
             {page === "settings" && <Settings launcher={launcher} />}
           </main>
           <Toaster />

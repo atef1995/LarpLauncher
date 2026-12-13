@@ -1,14 +1,15 @@
-import { ChevronRight, House, Layers, Settings } from "lucide-react";
+import { ChevronRight, House, Layers, Package, Settings } from "lucide-react";
 import icon from "@/assets/icon.png";
 import { cn } from "@/lib/utils";
 import { shortPath } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 
-export type Page = "home" | "runners" | "settings";
+export type Page = "home" | "runners" | "mods" | "settings";
 
 const items: Array<{ id: Page; label: string; icon: typeof House }> = [
   { id: "home", label: "Home", icon: House },
   { id: "runners", label: "Runners", icon: Layers },
+  { id: "mods", label: "Mods", icon: Package },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
