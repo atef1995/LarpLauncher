@@ -51,7 +51,7 @@
     "assetExclude": "darner",
     "homepage": "https://github.com/Dev-gu/Riptide",
     "note": "Nothing of the runner's own is replaced. Open the menu with F4.",
-    "skip": ["INSTALL.txt", "CHANGELOG.md", "licenses"],
+    "skip": ["INSTALL.txt", "CHANGELOG.md", "licenses", "bin/ViceHook.dll"],
     "tags": ["mod menu"]
   },
   {
