@@ -1,5 +1,21 @@
 [
   {
+    "id": "vicehook",
+    "name": "ViceHook (script hook)",
+    "author": "0x000NULL",
+    "summary": "The .asi script hook and plugin loader every mod runs on. Official build, latest release.",
+    "repo": "0x000NULL/vicehook",
+    "assetInclude": "vicehook,.zip",
+    "assetExclude": "sha256",
+    "homepage": "https://github.com/0x000NULL/vicehook",
+    "note": "Required for mods to load. Installed automatically when it is missing.",
+    "role": "runtime",
+    "take": ["bin/ViceHook.dll", "bin/ViceMenu.asi"],
+    "target": "mods",
+    "skip": [],
+    "tags": ["required"]
+  },
+  {
     "id": "kerosene",
     "name": "Kerosene",
     "author": "ACDevkit",

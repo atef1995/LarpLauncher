@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { PackageSearch, RefreshCw, Search } from "lucide-react";
+import { PackageSearch, RefreshCw, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { Launcher } from "@/lib/useLauncher";
 import type { ModSort } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -39,10 +39,14 @@ export function Mods({ launcher }: { launcher: Launcher }) {
     if (runner) void loadMods(runner.id, modsSort);
   }, [runner?.id, modsSort]);
 
+  // A prerequisite (ViceHook) is state, not a card: it gets its own strip.
+  const hook = mods.find((mod) => mod.role === "runtime");
+
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return mods;
-    return mods.filter((mod) =>
+    const browsable = mods.filter((mod) => mod.role !== "runtime");
+    if (!needle) return browsable;
+    return browsable.filter((mod) =>
       [mod.name, mod.author, mod.summary, ...mod.tags].some((value) =>
         value.toLowerCase().includes(needle),
       ),
@@ -82,6 +86,50 @@ export function Mods({ launcher }: { launcher: Launcher }) {
           </Button>
         </div>
       </header>
+
+      {hook && runner && (
+        <div
+          className={
+            hook.installed
+              ? "mb-4 flex items-center gap-3 rounded-xl border border-emerald/25 bg-emerald/5 px-4 py-3"
+              : "mb-4 flex items-center gap-3 rounded-xl border border-amber/30 bg-amber/5 px-4 py-3"
+          }
+        >
+          {hook.installed ? (
+            <ShieldCheck className="size-5 shrink-0 text-emerald" />
+          ) : (
+            <ShieldAlert className="size-5 shrink-0 text-amber" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium">
+              {hook.installed
+                ? "Script hook ready"
+                : "Mods need the ViceHook script hook"}
+            </p>
+            <p className="mt-0.5 truncate text-[11.5px] text-muted-foreground">
+              {hook.installed
+                ? `${hook.files.join(", ")} in the runner's mods folder.`
+                : "Installing any mod installs it for you; you can also do it now."}
+            </p>
+          </div>
+          {!hook.installed && (
+            <Button
+              size="sm"
+              loading={Boolean(modBusy[hook.id])}
+              onClick={() => runner && void installMod(runner.id, hook.id)}
+            >
+              Install ViceHook
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void openUrl(hook.homepage || `https://github.com/${hook.repo}`)}
+          >
+            Details
+          </Button>
+        </div>
+      )}
 
       <Tabs value={modsSort} onValueChange={(value) => setSort(value as ModSort)} className="mb-4">
         <TabsList>

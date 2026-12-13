@@ -35,6 +35,15 @@ pub struct ModProfile {
     /// Archive paths (relative, `/` separators) that must not be copied into the
     /// runner folder: installers, docs, licence bundles.
     pub skip: Vec<String>,
+    /// When set, ONLY these archive paths are installed. Used for prerequisites
+    /// that live inside another project's release (ViceHook ships in Riptide).
+    pub take: Vec<String>,
+    /// Folder inside the runner that `take`d files land in (empty = keep the
+    /// archive's own path). ViceHook is documented for `mods/`, not `bin/`.
+    pub target: String,
+    /// "mod" (default) or "runtime" — a prerequisite shown above the browser
+    /// rather than as a card in it.
+    pub role: String,
     pub tags: Vec<String>,
 }
 
@@ -81,6 +90,10 @@ pub struct ModView {
     pub installed_tag: String,
     /// The runner folder the mod installs into (empty when that runner is not installed).
     pub path: String,
+    /// "mod" or "runtime": a prerequisite belongs above the browser, not in it.
+    pub role: String,
+    /// Runner paths this entry occupies once installed (`take` entries only).
+    pub files: Vec<String>,
 }
 
 /// Alphabetical first (so equal keys stay stable and predictable), then the
@@ -237,6 +250,7 @@ impl Manifest {
                     continue;
                 }
                 out.extend(record.created.iter().cloned());
+                out.extend(record.replaced.iter().cloned());
             }
         }
         out
@@ -283,6 +297,41 @@ fn skipped(profile: &ModProfile, rel: &str) -> bool {
     })
 }
 
+/// Whether this archive path should end up in the runner folder. `take` wins
+/// over `skip`: a prerequisite entry lists the one file it needs, nothing else.
+fn wanted(profile: &ModProfile, rel: &str) -> bool {
+    if !profile.take.is_empty() {
+        let rel = rel.to_ascii_lowercase();
+        return profile.take.iter().any(|raw| {
+            let take = raw.trim().to_ascii_lowercase();
+            !take.is_empty() && (rel == take || rel.starts_with(&format!("{take}/")))
+        });
+    }
+    !skipped(profile, rel)
+}
+
+/// Where an archive file lands inside the runner. A `take` entry can redirect
+/// its files into `target` (ViceHook's bin/ files belong in the mods folder).
+fn dest_rel(profile: &ModProfile, rel: &Path) -> PathBuf {
+    if profile.target.trim().is_empty() {
+        return rel.to_path_buf();
+    }
+    match rel.file_name() {
+        Some(name) => PathBuf::from(profile.target.trim()).join(name),
+        None => rel.to_path_buf(),
+    }
+}
+
+/// The runner paths this entry is supposed to occupy, without installing it.
+fn entry_paths(profile: &ModProfile) -> Vec<String> {
+    profile
+        .take
+        .iter()
+        .filter(|rel| !rel.trim().is_empty())
+        .map(|rel| rel_string(&dest_rel(profile, Path::new(rel.trim()))))
+        .collect()
+}
+
 /// Extracts `archive` over `runner_root`, returning what it created and what it
 /// overwrote (the originals are copied to `<backup_root>/<mod id>/<relative>`).
 ///
@@ -309,11 +358,12 @@ pub fn install_archive(
 
     let mut outcome = InstallOutcome::default();
     for rel in files {
-        let rel_str = rel_string(&rel);
-        if skipped(profile, &rel_str) {
+        if !wanted(profile, &rel_string(&rel)) {
             continue;
         }
-        let target = runner_root.join(&rel);
+        let dest = dest_rel(profile, &rel);
+        let rel_str = rel_string(&dest);
+        let target = runner_root.join(&dest);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
@@ -512,6 +562,8 @@ pub async fn mods_catalog(
                 } else {
                     String::new()
                 },
+                role: p.role.clone(),
+                files: entry_paths(&p),
                 id: p.id,
                 name: p.name,
                 author: p.author,
@@ -529,6 +581,107 @@ pub async fn mods_catalog(
     Ok(out)
 }
 
+/// One download + extract + manifest write. Shared by a mod and its prerequisite.
+async fn install_one(
+    app: &AppHandle,
+    st: &AppState,
+    runner_id: &str,
+    profile: &ModProfile,
+    root: &Path,
+) -> Result<String, String> {
+    let (tag, asset) = crate::install::resolve_asset(
+        &st.client,
+        &profile.repo,
+        &profile.asset_include,
+        &profile.asset_exclude,
+    )
+    .await?;
+    st.emit_log(
+        app,
+        runner_id,
+        &format!(
+            "Mod {}: release {tag}, downloading {}",
+            profile.name, asset.name
+        ),
+        "launcher",
+    );
+
+    let downloads = st.downloads_dir();
+    std::fs::create_dir_all(&downloads)
+        .map_err(|e| format!("create {}: {e}", downloads.display()))?;
+    let download = downloads.join(format!("mod-{}-{}", profile.id, asset.name));
+
+    let result = async {
+        download_asset(&st.client, &asset, &download).await?;
+        let backups = st.data_root().join("mod-backups");
+        install_archive(root, &download, &backups, profile)
+    }
+    .await;
+    let _ = std::fs::remove_file(&download);
+    let outcome = result?;
+
+    let mut manifest = Manifest::load(&st.data_root());
+    manifest.set(
+        runner_id,
+        &profile.id,
+        ModRecord {
+            tag: tag.clone(),
+            installed_at: util::now_iso(),
+            created: outcome.created.clone(),
+            replaced: outcome.replaced.clone(),
+        },
+    );
+    manifest.save(&st.data_root())?;
+
+    st.launcher_log(&format!(
+        "mod install id={} runner={runner_id} tag={tag} created={} replaced={}",
+        profile.id,
+        outcome.created.len(),
+        outcome.replaced.len()
+    ));
+    st.emit_log(
+        app,
+        runner_id,
+        &format!(
+            "Mod {} installed: {} file(s) added, {} replaced.",
+            profile.name,
+            outcome.created.len(),
+            outcome.replaced.len()
+        ),
+        "launcher",
+    );
+    Ok(tag)
+}
+
+fn hook_profile() -> Option<ModProfile> {
+    profiles().into_iter().find(|p| p.role == "runtime")
+}
+
+/// Mods only load through the script hook, so install it first when it is
+/// missing: one click on a mod is then enough on a fresh install.
+async fn ensure_hook(
+    app: &AppHandle,
+    st: &AppState,
+    runner_id: &str,
+    root: &Path,
+) -> Result<bool, String> {
+    let Some(hook) = hook_profile() else {
+        return Ok(false);
+    };
+    let paths = entry_paths(&hook);
+    if paths.iter().all(|rel| root.join(rel).is_file()) {
+        return Ok(false);
+    }
+    st.emit_log(
+        app,
+        runner_id,
+        "Mods need the ViceHook script hook; installing it first…",
+        "launcher",
+    );
+    install_one(app, st, runner_id, &hook, root).await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn install_mod(
     app: AppHandle,
@@ -542,69 +695,10 @@ pub async fn install_mod(
     if state.pid_of(&runner_id).is_some() {
         return Err("Close the runner before installing a mod.".to_string());
     }
-
-    let (tag, asset) = crate::install::resolve_asset(
-        &state.client,
-        &profile.repo,
-        &profile.asset_include,
-        &profile.asset_exclude,
-    )
-    .await?;
-    state.emit_log(
-        &app,
-        &runner_id,
-        &format!(
-            "Mod {}: release {tag}, downloading {}",
-            profile.name, asset.name
-        ),
-        "launcher",
-    );
-
-    let downloads = state.downloads_dir();
-    std::fs::create_dir_all(&downloads)
-        .map_err(|e| format!("create {}: {e}", downloads.display()))?;
-    let download = downloads.join(format!("mod-{}-{}", profile.id, asset.name));
-
-    let result = async {
-        download_asset(&state.client, &asset, &download).await?;
-        let backups = state.data_root().join("mod-backups");
-        install_archive(&root, &download, &backups, &profile)
+    if profile.role != "runtime" {
+        ensure_hook(&app, &state, &runner_id, &root).await?;
     }
-    .await;
-    let _ = std::fs::remove_file(&download);
-    let outcome = result?;
-
-    let mut manifest = Manifest::load(&state.data_root());
-    manifest.set(
-        &runner_id,
-        &profile.id,
-        ModRecord {
-            tag: tag.clone(),
-            installed_at: util::now_iso(),
-            created: outcome.created.clone(),
-            replaced: outcome.replaced.clone(),
-        },
-    );
-    manifest.save(&state.data_root())?;
-
-    state.launcher_log(&format!(
-        "mod install id={} runner={runner_id} tag={tag} created={} replaced={}",
-        profile.id,
-        outcome.created.len(),
-        outcome.replaced.len()
-    ));
-    state.emit_log(
-        &app,
-        &runner_id,
-        &format!(
-            "Mod {} installed: {} file(s) added, {} replaced.",
-            profile.name,
-            outcome.created.len(),
-            outcome.replaced.len()
-        ),
-        "launcher",
-    );
-    Ok(tag)
+    install_one(&app, &state, &runner_id, &profile, &root).await
 }
 
 #[tauri::command]
@@ -673,6 +767,15 @@ mod tests {
             assert!(!m.name.is_empty(), "{} has no name", m.id);
             assert!(m.repo.contains('/'), "{} has no owner/repo", m.id);
             assert!(!m.asset_include.is_empty(), "{} has no assetInclude", m.id);
+            assert!(
+                matches!(m.role.as_str(), "" | "mod" | "runtime"),
+                "{} has unknown role {}",
+                m.id,
+                m.role
+            );
+            if !m.target.is_empty() {
+                assert!(!m.take.is_empty(), "{} sets target without take", m.id);
+            }
         }
         let mut ids: Vec<&str> = mods.iter().map(|m| m.id.as_str()).collect();
         ids.sort_unstable();
@@ -790,6 +893,46 @@ mod tests {
         assert_eq!(out.replaced, vec!["bin/xinput1_4.dll".to_string()]);
         // The runner's own entry point is untouched.
         assert_eq!(std::fs::read(runner.join("series-x.cmd")).unwrap(), b"run");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_runtime_entry_installs_only_its_listed_files_into_its_target_folder() {
+        let root = temp("take");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(&runner).unwrap();
+        let archive = root.join("hook.zip");
+        write_zip(
+            &archive,
+            &[
+                ("bin/ViceHook.dll", b"hook"),
+                ("bin/ViceMenu.asi", b"menu"),
+                ("install.bat", b"@echo off"),
+                ("README.md", b"docs"),
+            ],
+        );
+        let hook = ModProfile {
+            id: "vicehook".into(),
+            role: "runtime".into(),
+            take: vec!["bin/ViceHook.dll".into(), "bin/ViceMenu.asi".into()],
+            target: "mods".into(),
+            ..Default::default()
+        };
+
+        let out = install_archive(&runner, &archive, &root.join("mod-backups"), &hook).unwrap();
+
+        assert_eq!(
+            out.created,
+            vec![
+                "mods/ViceHook.dll".to_string(),
+                "mods/ViceMenu.asi".to_string()
+            ]
+        );
+        assert!(runner.join("mods").join("ViceHook.dll").is_file());
+        assert!(runner.join("mods").join("ViceMenu.asi").is_file());
+        // Everything the prerequisite does not need stays out of the runner.
+        assert!(!runner.join("bin").exists());
+        assert!(!runner.join("install.bat").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -926,6 +1069,8 @@ mod tests {
             needs_reinstall: false,
             installed_tag: String::new(),
             path: String::new(),
+            role: String::new(),
+            files: Vec::new(),
         }
     }
 

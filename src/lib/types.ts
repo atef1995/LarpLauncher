@@ -268,6 +268,10 @@ export type ModView = {
   installedTag: string;
   /** Runner folder the mod installs into; empty when that runner is missing. */
   path: string;
+  /** "mod" or "runtime": a prerequisite is shown above the browser, not in it. */
+  role: string;
+  /** Runner paths this entry occupies once installed (prerequisites only). */
+  files: string[];
 };
 
 export type ModSort = "popular" | "new" | "name";
