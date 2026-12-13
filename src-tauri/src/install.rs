@@ -55,7 +55,7 @@ pub async fn fetch_releases(client: &reqwest::Client, repo: &str) -> Result<Vec<
         .map_err(|e| format!("could not read the release list: {e}"))
 }
 
-fn find_asset(releases: &[GhRelease], p: &RunnerProfile, include: &str) -> Option<(String, GhAsset)> {
+fn find_asset(releases: &[GhRelease], include: &str, exclude: &str) -> Option<(String, GhAsset)> {
     // Stable releases win; a pre-release is only used when no stable release
     // carries a matching asset (some projects ship AMD builds as pre-releases).
     let pick = |stable_only: bool| -> Option<(String, GhAsset)> {
@@ -66,7 +66,7 @@ fn find_asset(releases: &[GhRelease], p: &RunnerProfile, include: &str) -> Optio
             if let Some(asset) = release
                 .assets
                 .iter()
-                .find(|a| p.matches_asset(&a.name, include))
+                .find(|a| crate::catalog::asset_matches(&a.name, include, exclude))
             {
                 return Some((release.tag_name.clone(), asset.clone()));
             }
@@ -74,6 +74,22 @@ fn find_asset(releases: &[GhRelease], p: &RunnerProfile, include: &str) -> Optio
         None
     };
     pick(true).or_else(|| pick(false))
+}
+
+/// Newest asset of `repo` whose name matches. Used by the mod catalog, which has
+/// no `RunnerProfile`; the policy is identical (stable first, then pre-release).
+pub async fn resolve_asset(
+    client: &reqwest::Client,
+    repo: &str,
+    include: &str,
+    exclude: &str,
+) -> Result<(String, GhAsset), String> {
+    let releases = fetch_releases(client, repo).await?;
+    find_asset(&releases, include, exclude).ok_or_else(|| {
+        format!(
+            "None of the releases of {repo} contains a file matching \"{include}\". The project may have renamed its assets."
+        )
+    })
 }
 
 /// The newest tag that actually carries an asset this runner can install.
@@ -91,7 +107,7 @@ pub async fn latest_tag(
             .find(|r| !r.draft && !r.prerelease)
             .map(|r| r.tag_name.clone()));
     }
-    Ok(find_asset(&releases, p, &p.asset_include).map(|(tag, _)| tag))
+    Ok(find_asset(&releases, &p.asset_include, &p.asset_exclude).map(|(tag, _)| tag))
 }
 
 pub fn is_newer(latest: &str, installed: &str) -> bool {
@@ -157,17 +173,17 @@ async fn install_release(
         && !p.update_include.is_empty();
 
     let (tag, asset, overlay) = if can_overlay {
-        match find_asset(&releases, p, &p.update_include) {
+        match find_asset(&releases, &p.update_include, &p.asset_exclude) {
             Some((tag, asset)) => (tag, asset, true),
             None => {
-                let (tag, asset) = find_asset(&releases, p, &p.asset_include)
+                let (tag, asset) = find_asset(&releases, &p.asset_include, &p.asset_exclude)
                     .ok_or_else(|| no_asset_error(p))?;
                 (tag, asset, false)
             }
         }
     } else {
-        let (tag, asset) =
-            find_asset(&releases, p, &p.asset_include).ok_or_else(|| no_asset_error(p))?;
+        let (tag, asset) = find_asset(&releases, &p.asset_include, &p.asset_exclude)
+            .ok_or_else(|| no_asset_error(p))?;
         (tag, asset, false)
     };
 
@@ -641,7 +657,36 @@ async fn capture(argv: &[String], cwd: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer;
+    use super::{find_asset, is_newer, GhAsset, GhRelease};
+
+    fn release(tag: &str, prerelease: bool, assets: &[&str]) -> GhRelease {
+        GhRelease {
+            tag_name: tag.to_string(),
+            prerelease,
+            draft: false,
+            assets: assets
+                .iter()
+                .map(|name| GhAsset {
+                    name: name.to_string(),
+                    size: 1,
+                    browser_download_url: String::new(),
+                    digest: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn find_asset_prefers_stable_and_honours_include_exclude() {
+        let releases = vec![
+            release("v2", true, &["mod-larp.zip"]),
+            release("v1", false, &["mod-linux.zip", "mod-larp.zip", "mod-larp.pdb"]),
+        ];
+        let (tag, asset) = find_asset(&releases, "mod,larp", ".pdb").expect("asset");
+        assert_eq!(tag, "v1");
+        assert_eq!(asset.name, "mod-larp.zip");
+        assert!(find_asset(&releases, "macos", "").is_none());
+    }
 
     #[test]
     fn compares_semantic_tags() {
