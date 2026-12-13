@@ -1,0 +1,101 @@
+[
+  {
+    "id": "kerosene",
+    "name": "Kerosene",
+    "author": "ACDevkit",
+    "summary": "Story-mode mod menu and trainer for larp. Offline only; never touches online play.",
+    "repo": "ACDevkit/Kerosene",
+    "assetInclude": "kerosene,larp",
+    "assetExclude": "victory,darner,sha256",
+    "homepage": "https://github.com/ACDevkit/Kerosene",
+    "note": "Ships its own bin/ and sdl3/. Close the runner before installing.",
+    "skip": ["install.bat", "update.bat", "INSTALL.txt", "CHANGELOG.md", "licenses"],
+    "tags": ["mod menu", "trainer"]
+  },
+  {
+    "id": "palmline",
+    "name": "Palmline",
+    "author": "Raxu14",
+    "summary": "In-game mod menu for the larp launcher, with tabs and per-key hotkeys.",
+    "repo": "Raxu14/palmline",
+    "assetInclude": "palmline,.zip",
+    "assetExclude": "",
+    "homepage": "https://github.com/Raxu14/palmline",
+    "note": "Unpacks a palmline/ folder into the runner folder.",
+    "skip": ["Install.cmd", "README.txt", "LICENSE", "NOTICE.md"],
+    "tags": ["mod menu"]
+  },
+  {
+    "id": "riptide",
+    "name": "Riptide",
+    "author": "Dev-gu",
+    "summary": "All-in-one story-mode mod menu. Adds ViceHook to bin/ and Riptide to mods/.",
+    "repo": "Dev-gu/Riptide",
+    "assetInclude": "riptide,larp",
+    "assetExclude": "darner",
+    "homepage": "https://github.com/Dev-gu/Riptide",
+    "note": "Nothing of the runner's own is replaced. Open the menu with F4.",
+    "skip": ["INSTALL.txt", "CHANGELOG.md", "licenses"],
+    "tags": ["mod menu"]
+  },
+  {
+    "id": "mktrainer",
+    "name": "MK Trainer VI",
+    "author": "mikakod",
+    "summary": "In-game Rust trainer and script-thread mod menu for larp.",
+    "repo": "mikakod/MKTrainerVI",
+    "assetInclude": "mktrainerv,.zip",
+    "assetExclude": "dll",
+    "homepage": "https://github.com/mikakod/MKTrainerVI",
+    "note": "",
+    "skip": [
+      "MKTrainer-Setup.cmd",
+      "MKTrainer-Remove.cmd",
+      "README.txt",
+      "NOTICE",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
+      "changelog.txt"
+    ],
+    "tags": ["trainer"]
+  },
+  {
+    "id": "karma-control",
+    "name": "Karma Control",
+    "author": "fartcannon420",
+    "summary": "Script mod that lets you control the karma value during story mode.",
+    "repo": "fartcannon420/karma-control",
+    "assetInclude": "karmacontrol",
+    "assetExclude": "",
+    "homepage": "https://github.com/fartcannon420/karma-control",
+    "note": "",
+    "skip": ["README.md", "LICENSE", "CHANGELOG.md", "source"],
+    "tags": ["gameplay"]
+  },
+  {
+    "id": "better-money-transfer",
+    "name": "Better Money Transfer",
+    "author": "neocromicon",
+    "summary": "Quality-of-life mod for precise story-mode money transfers.",
+    "repo": "neocromicon/BetterMoneyTransfer",
+    "assetInclude": "bettermoneytransfer",
+    "assetExclude": "",
+    "homepage": "https://github.com/neocromicon/BetterMoneyTransfer",
+    "note": "",
+    "skip": ["README.md", "LICENSE", "CHANGELOG.md", "licenses"],
+    "tags": ["quality of life"]
+  },
+  {
+    "id": "radio-subtitles",
+    "name": "Radio Subtitles",
+    "author": "Rxdey",
+    "summary": "Shows subtitles for radio and player-station audio, no extra program needed.",
+    "repo": "Rxdey/radio-subtitles-mod",
+    "assetInclude": "radio-subtitles,.zip",
+    "assetExclude": "sha256",
+    "homepage": "https://github.com/Rxdey/radio-subtitles-mod",
+    "note": "",
+    "skip": [],
+    "tags": ["interface", "accessibility"]
+  }
+]
