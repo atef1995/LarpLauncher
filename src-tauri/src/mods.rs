@@ -240,6 +240,106 @@ impl Manifest {
     }
 }
 
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallOutcome {
+    pub created: Vec<String>,
+    pub replaced: Vec<String>,
+}
+
+/// Every regular file under `dir`, as paths relative to `base` with `/` separators.
+fn walk_files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            walk_files(&path, base, out)?;
+        } else if meta.is_file() {
+            if let Ok(rel) = path.strip_prefix(base) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rel_string(rel: &Path) -> String {
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Archive paths the catalog entry says are installers, docs or licence text.
+fn skipped(profile: &ModProfile, rel: &str) -> bool {
+    let rel = rel.to_ascii_lowercase();
+    profile.skip.iter().any(|raw| {
+        let skip = raw.trim().to_ascii_lowercase();
+        !skip.is_empty() && (rel == skip || rel.starts_with(&format!("{skip}/")))
+    })
+}
+
+/// Extracts `archive` over `runner_root`, returning what it created and what it
+/// overwrote (the originals are copied to `<backup_root>/<mod id>/<relative>`).
+///
+/// Mods in this ecosystem ship as an archive laid out like the runner folder
+/// (`bin/`, `mods/`, `sdl3/`), so the extract target is the runner root, not a
+/// subfolder. Pure filesystem work: tests need no network.
+pub fn install_archive(
+    runner_root: &Path,
+    archive: &Path,
+    backup_root: &Path,
+    profile: &ModProfile,
+) -> Result<InstallOutcome, String> {
+    if !runner_root.is_dir() {
+        return Err(format!("{} is not a folder.", runner_root.display()));
+    }
+
+    // Extract beside the archive first: a broken zip must not touch the runner.
+    let staging = archive.with_file_name(format!(".{}.staging", profile.id));
+    let _ = std::fs::remove_dir_all(&staging);
+    util::extract_zip(archive, &staging)?;
+
+    let mut files: Vec<PathBuf> = Vec::new();
+    walk_files(&staging, &staging, &mut files)?;
+
+    let mut outcome = InstallOutcome::default();
+    for rel in files {
+        let rel_str = rel_string(&rel);
+        if skipped(profile, &rel_str) {
+            continue;
+        }
+        let target = runner_root.join(&rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        if target.exists() {
+            // Keep the runner's original the first time only, so re-installing a
+            // mod does not back up its own previous output.
+            let backup = backup_root.join(&profile.id).join(&rel);
+            if !backup.exists() {
+                if let Some(parent) = backup.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::copy(&target, &backup)
+                    .map_err(|e| format!("backup {}: {e}", target.display()))?;
+            }
+            outcome.replaced.push(rel_str);
+        } else {
+            outcome.created.push(rel_str);
+        }
+        std::fs::copy(staging.join(&rel), &target)
+            .map_err(|e| format!("copy {}: {e}", target.display()))?;
+    }
+
+    let _ = std::fs::remove_dir_all(&staging);
+    outcome.created.sort();
+    outcome.replaced.sort();
+    Ok(outcome)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +400,109 @@ mod tests {
         assert_eq!(rec.replaced, vec!["bin/xinput1_4.dll".to_string()]);
         // Another runner is untouched.
         assert!(reloaded.get("revictory", "kerosene").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, body) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    fn kerosene() -> ModProfile {
+        ModProfile {
+            id: "kerosene".into(),
+            name: "Kerosene".into(),
+            repo: "ACDevkit/Kerosene".into(),
+            asset_include: "kerosene,larp".into(),
+            skip: vec!["install.bat".into(), "licenses".into()],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn install_copies_the_archive_over_the_runner_and_records_what_it_did() {
+        let root = temp("install");
+        let runner = root.join("runners").join("larp-nvidia");
+        std::fs::create_dir_all(runner.join("bin")).unwrap();
+        // Files the runner owns before the mod touches anything.
+        std::fs::write(runner.join("series-x.cmd"), b"run").unwrap();
+        std::fs::write(runner.join("bin").join("xinput1_4.dll"), b"stock").unwrap();
+
+        let archive = root.join("mod.zip");
+        write_zip(
+            &archive,
+            &[
+                ("bin/xinput1_4.dll", b"modded"),
+                ("mods/Riptide.asi", b"asi"),
+                ("mods/Riptide/banner.png", b"png"),
+                ("install.bat", b"@echo off"),
+                ("licenses/MinHook.txt", b"mit"),
+            ],
+        );
+
+        let backups = root.join("mod-backups");
+        let out = install_archive(&runner, &archive, &backups, &kerosene()).unwrap();
+
+        // Copied the archive, skipped the installer and the licence bundle.
+        assert_eq!(
+            std::fs::read(runner.join("mods").join("Riptide.asi")).unwrap(),
+            b"asi"
+        );
+        assert!(runner
+            .join("mods")
+            .join("Riptide")
+            .join("banner.png")
+            .is_file());
+        assert!(!runner.join("install.bat").exists());
+        assert!(!runner.join("licenses").exists());
+        // Overwrote the runner's DLL and kept a backup of the original.
+        assert_eq!(
+            std::fs::read(runner.join("bin").join("xinput1_4.dll")).unwrap(),
+            b"modded"
+        );
+        assert_eq!(
+            std::fs::read(backups.join("kerosene").join("bin").join("xinput1_4.dll")).unwrap(),
+            b"stock"
+        );
+        // The manifest lists exactly what happened, with forward slashes.
+        assert!(out.created.contains(&"mods/Riptide.asi".to_string()));
+        assert!(out.created.contains(&"mods/Riptide/banner.png".to_string()));
+        assert_eq!(out.replaced, vec!["bin/xinput1_4.dll".to_string()]);
+        // The runner's own entry point is untouched.
+        assert_eq!(std::fs::read(runner.join("series-x.cmd")).unwrap(), b"run");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstalling_refreshes_the_backup_instead_of_stacking_them() {
+        let root = temp("reinstall");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(runner.join("bin")).unwrap();
+        std::fs::write(runner.join("bin").join("hook.dll"), b"stock").unwrap();
+        let backups = root.join("mod-backups");
+
+        let archive = root.join("mod.zip");
+        write_zip(&archive, &[("bin/hook.dll", b"v1")]);
+        install_archive(&runner, &archive, &backups, &kerosene()).unwrap();
+        write_zip(&archive, &[("bin/hook.dll", b"v2")]);
+        install_archive(&runner, &archive, &backups, &kerosene()).unwrap();
+
+        // The backup still holds the pre-mod original, not v1.
+        assert_eq!(
+            std::fs::read(backups.join("kerosene").join("bin").join("hook.dll")).unwrap(),
+            b"stock"
+        );
+        assert_eq!(
+            std::fs::read(runner.join("bin").join("hook.dll")).unwrap(),
+            b"v2"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
