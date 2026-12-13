@@ -55,6 +55,8 @@ pub struct Bootstrap {
     pub config: Config,
     pub runners: Vec<RunnerView>,
     pub paths: PathsView,
+    /// The running version (Cargo.toml), so the UI never hardcodes it.
+    pub app_version: String,
 }
 
 #[derive(Serialize)]
@@ -135,6 +137,7 @@ pub async fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> 
         config,
         runners,
         paths,
+        app_version: crate::update::current().to_string(),
     })
 }
 

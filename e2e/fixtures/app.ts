@@ -49,7 +49,11 @@ async function waitForCdp(port: number, timeoutMs = 90_000): Promise<void> {
  * LARP_HOME, a fake game folder, no network needed. LARP_E2E skips the
  * single-instance guard so several isolated instances can run side by side.
  */
-export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: boolean }): Promise<TestApp> {
+export async function launchApp(setup?: {
+  game?: boolean;
+  dismissOnboarding?: boolean;
+  env?: Record<string, string>;
+}): Promise<TestApp> {
   if (!fs.existsSync(EXE)) {
     throw new Error(`${EXE} is missing. Run "npm run e2e:build" first.`);
   }
@@ -79,6 +83,7 @@ export async function launchApp(setup?: { game?: boolean; dismissOnboarding?: bo
     LARP_E2E: "1",
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview2"),
+    ...setup?.env,
   };
   const child: ChildProcess = spawn(EXE, [], { env, stdio: "ignore" });
 

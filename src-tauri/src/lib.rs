@@ -14,6 +14,7 @@ mod runner_settings;
 mod size_cache;
 mod state;
 mod storage;
+mod update;
 mod util;
 
 use tauri::Manager;
@@ -66,6 +67,7 @@ pub fn run() {
             commands::stop_runner,
             commands::uninstall_runner,
             commands::check_updates,
+            update::app_update,
             commands::open_folder,
             commands::read_logs,
             commands::runner_disk,

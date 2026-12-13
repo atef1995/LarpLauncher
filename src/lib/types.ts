@@ -98,12 +98,24 @@ export type Bootstrap = {
   config: Config;
   runners: RunnerView[];
   paths: PathsView;
+  appVersion: string;
 };
 
 export type UpdateInfo = {
   id: string;
   latestTag: string | null;
   hasUpdate: boolean;
+  error: string | null;
+};
+
+export type AppUpdate = {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  installer: string;
+  published: string;
+  notes: string;
   error: string | null;
 };
 
