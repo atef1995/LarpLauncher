@@ -43,6 +43,13 @@ download one) on first start.
   from the runner's own `logs\play.log` (including the VRAM-budget line), and shown in a
   dialog with likely causes, suggested actions, a log tail and a saved report. A
   deliberate Stop is never reported as a crash.
+- **Mods browser**: a shipped index of GitHub-released larp mods, sorted by stars, newest or
+  name, with local search. An install extracts over the active runner's folder and records
+  every file it adds or replaces (`mods-state.json`), so removing a mod deletes only what it
+  brought and restores anything it overwrote. The official ViceHook script hook is installed
+  first whenever it is missing, because mods do not load without it.
+- **Update notice**: the launcher checks its own GitHub releases on start and offers the new
+  installer in the sidebar when a newer version exists.
 - **Hardware detection & recommendations**: GPU, VRAM, driver, CPU, RAM, OS, HAGS and
   page-file size are read at startup; the recommendation follows the package's own
   SETTINGS-GUIDE, and Apply writes `stream_budget` into `options.ini`.

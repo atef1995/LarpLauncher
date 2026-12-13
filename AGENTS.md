@@ -37,7 +37,9 @@ errors, comments explaining the why).
 
 ## Layout
 
-- `src-tauri/src/`: `commands.rs` (all `#[tauri::command]`), `install.rs` (download/stage/swap),
+- `src-tauri/src/`: `commands.rs` (all `#[tauri::command]`), `mods.rs` + `mods.json` (mod
+  index, per-runner install manifest, ViceHook prerequisite), `update.rs` (its own release
+  check), `install.rs` (download/stage/swap),
   `process.rs` (launch/stop), `state.rs` (paths/config/records), `catalog.rs` + `runners.json`
   (runner profiles), `migrate.rs` (foreign installs), `shared.rs` (save/cache junctions),
   `driver_cache.rs` (NVIDIA DXCache), `crash.rs` (diagnosis), `storage.rs` (path moves),
