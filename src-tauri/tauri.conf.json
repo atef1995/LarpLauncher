@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "PASTE_PUBLIC_KEY_HERE",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhGRUZBODREOTZDREUxQUEKUldTcTRjMldUYWp2ajRsTXVhRmFYTzZsTUZWTDd0TFpkVHVXT2dEV0lRRE83c1FBUjlHWUFGWlEK",
       "endpoints": [
         "https://github.com/atef1995/LarpLauncher/releases/latest/download/latest.json"
       ],
