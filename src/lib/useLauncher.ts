@@ -5,7 +5,6 @@ import { toast as sonner } from "sonner";
 import { api, errorText } from "./api";
 import { bytes } from "./format";
 import type {
-  AppUpdate,
   Bootstrap,
   CacheReport,
   CrashReport,
@@ -44,7 +43,9 @@ export function useLauncher() {
   const [modsSort, setSort] = useState<ModSort>("popular");
   const [modsLoading, setModsLoading] = useState(false);
   const [modBusy, setModBusy] = useState<Record<string, boolean>>({});
-  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
+  const [appUpdate, setAppUpdate] = useState<Update | null>(null);
+  const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
   const [checking, setChecking] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const [crash, setCrash] = useState<CrashReport | null>(null);
@@ -52,14 +53,8 @@ export function useLauncher() {
   const [disk, setDisk] = useState<DiskInfo | null>(null);
   const [moving, setMoving] = useState<MoveProgress | null>(null);
 
-  // --- Launcher self-update state ---
-  const [appUpdate, setAppUpdate] = useState<Update | null>(null);
-  const [appUpdateChecking, setAppUpdateChecking] = useState(false);
-  const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
-
   const refreshTimer = useRef<number | null>(null);
   const autoChecked = useRef(false);
-  const appUpdateChecked = useRef(false);
   const [storageLoading, setStorageLoading] = useState(false);
   const storageRef = useRef<StorageInfo>({ shared: null, driver: null, cache: null });
   const storageInflight = useRef<Promise<StorageInfo> | null>(null);
@@ -477,35 +472,6 @@ export function useLauncher() {
 
   const dismissCrash = useCallback(() => setCrash(null), []);
 
-  const checkAppUpdate = useCallback(
-    async (silent = false) => {
-      setAppUpdateChecking(true);
-      try {
-        const update = await api.checkAppUpdate();
-        setAppUpdate(update);
-        if (!silent && !update) toast("success", "Launcher is up to date.");
-        if (!silent && update) toast("info", `Launcher update available: ${update.version}`);
-      } catch (error) {
-        if (!silent) toast("error", errorText(error));
-      } finally {
-        setAppUpdateChecking(false);
-      }
-    },
-    [toast],
-  );
-
-  const installAppUpdate = useCallback(async () => {
-    if (!appUpdate) return;
-    setAppUpdateInstalling(true);
-    try {
-      await api.installAppUpdate(appUpdate);
-      // relaunch happens inside installAppUpdate; this line is unreachable
-    } catch (error) {
-      toast("error", errorText(error));
-      setAppUpdateInstalling(false);
-    }
-  }, [appUpdate, toast]);
-
   const refreshDisk = useCallback(
     async (path?: string) => {
       const target = path ?? boot?.paths.dataRoot;
@@ -560,20 +526,35 @@ export function useLauncher() {
     );
   }, [boot]);
 
-  // Is there a newer launcher? One check per session; failures stay silent.
-  const checkAppUpdate = useCallback(async () => {
-    try {
-      setAppUpdate(await api.appUpdate());
-    } catch {
-      // Offline or rate-limited: no badge, no toast.
-    }
-  }, []);
+  // Is there a newer launcher? Plugin-based check with in-app install.
+  const checkAppUpdate = useCallback(
+    async (silent = false) => {
+      setAppUpdateChecking(true);
+      try {
+        const update = await api.checkAppUpdate();
+        setAppUpdate(update);
+        if (!silent && !update) toast("success", "Launcher is up to date.");
+        if (!silent && update) toast("info", `Launcher update available: ${update.version}`);
+      } catch (error) {
+        if (!silent) toast("error", errorText(error));
+      } finally {
+        setAppUpdateChecking(false);
+      }
+    },
+    [toast],
+  );
 
-  useEffect(() => {
-    if (!boot || appUpdateChecked.current) return;
-    appUpdateChecked.current = true;
-    void checkAppUpdate();
-  }, [boot, checkAppUpdate]);
+  const installAppUpdate = useCallback(async () => {
+    if (!appUpdate) return;
+    setAppUpdateInstalling(true);
+    try {
+      await api.installAppUpdate(appUpdate);
+      // relaunch happens inside installAppUpdate; this line is unreachable
+    } catch (error) {
+      toast("error", errorText(error));
+      setAppUpdateInstalling(false);
+    }
+  }, [appUpdate, toast]);
 
   // One automatic update check per session, when the user allows it.
   useEffect(() => {
@@ -646,10 +627,8 @@ export function useLauncher() {
     moveDataFolder,
     clearCache,
     dismissCrash,
-    appUpdate,
     appUpdateChecking,
     appUpdateInstalling,
-    checkAppUpdate,
     installAppUpdate,
   };
 }

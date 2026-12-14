@@ -1,9 +1,9 @@
 import { ArrowDownToLine, ChevronRight, House, Layers, Package, Settings } from "lucide-react";
+import type { Update } from "@tauri-apps/plugin-updater";
 import icon from "@/assets/icon.png";
 import { cn } from "@/lib/utils";
 import { shortPath } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
-import type { AppUpdate } from "@/lib/types";
 
 export type Page = "home" | "runners" | "mods" | "settings";
 
@@ -33,8 +33,8 @@ export function Sidebar({
   total: number;
   updates: number;
   appVersion: string;
-  appUpdate: AppUpdate | null;
-  onInstallUpdate: (url: string) => void;
+  appUpdate: Update | null;
+  onInstallUpdate: () => void;
   activeRunner: string | null;
 }) {
   return (
@@ -51,11 +51,11 @@ export function Sidebar({
         </div>
       </div>
 
-      {appUpdate?.hasUpdate && (
+      {appUpdate && (
         <button
           type="button"
-          onClick={() => onInstallUpdate(appUpdate.installer || appUpdate.url)}
-          title={appUpdate.notes || `Larp Launcher ${appUpdate.latest} is available`}
+          onClick={() => onInstallUpdate()}
+          title={appUpdate.body || `Larp Launcher ${appUpdate.version} is available`}
           className={cn(
             "mb-3 flex items-center gap-2.5 rounded-lg border border-emerald/30 bg-emerald/10 px-2.5 py-2 text-left transition-colors",
             "hover:border-emerald/50 hover:bg-emerald/15",
@@ -65,10 +65,10 @@ export function Sidebar({
           <ArrowDownToLine className="size-4 shrink-0 text-emerald" />
           <span className="min-w-0 flex-1">
             <span className="block text-[12px] font-medium leading-tight">
-              Update {appUpdate.latest}
+              Update {appUpdate.version}
             </span>
             <span className="block truncate text-[10.5px] text-muted-foreground">
-              Download the new installer
+              Click to download &amp; install
             </span>
           </span>
         </button>

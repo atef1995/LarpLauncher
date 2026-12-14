@@ -61,7 +61,7 @@ export default function App() {
             updates={Object.values(launcher.updates).filter((item) => item.hasUpdate).length}
             appVersion={launcher.boot.appVersion}
             appUpdate={launcher.appUpdate}
-            onInstallUpdate={(url) => void launcher.openUrl(url)}
+            onInstallUpdate={() => void launcher.installAppUpdate()}
             activeRunner={launcher.activeRunner?.name ?? null}
           />
           <main className="relative flex h-screen min-w-0 flex-1 flex-col overflow-hidden">

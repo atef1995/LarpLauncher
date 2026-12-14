@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type {
-  AppUpdate,
   Bootstrap,
   CacheReport,
   Config,
@@ -52,8 +51,6 @@ export const api = {
   uninstall: (id: string) => invoke<void>("uninstall_runner", { id }),
 
   checkUpdates: () => invoke<UpdateInfo[]>("check_updates"),
-
-  appUpdate: () => invoke<AppUpdate>("app_update"),
 
   openFolder: (which: "install" | "logs" | "root" | "downloads" | "game" | "runners", id?: string) =>
     invoke<void>("open_folder", { id: id ?? null, which }),
