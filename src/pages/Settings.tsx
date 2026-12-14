@@ -312,11 +312,12 @@ export function Settings({ launcher }: { launcher: Launcher }) {
             }
           }}
         >
-          <TabsList className="grid w-full max-w-[440px] grid-cols-4">
+          <TabsList className="grid w-full max-w-[550px] grid-cols-5">
             <TabsTrigger value="game">Game</TabsTrigger>
             <TabsTrigger value="performance">Performance</TabsTrigger>
             <TabsTrigger value="advanced">Advanced</TabsTrigger>
             <TabsTrigger value="storage">Storage</TabsTrigger>
+            <TabsTrigger value="about">About</TabsTrigger>
           </TabsList>
 
           <TabsContent value="game" className="space-y-5">
@@ -996,6 +997,74 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                   </p>
                 </>
               )}
+            </CardContent>
+          </Card>
+          </TabsContent>
+
+          <TabsContent value="about" className="space-y-5">
+          <Card>
+            <CardHeader className="pb-3">
+              <h2 className="text-[15px] font-semibold">Larp Launcher</h2>
+              <p className="text-xs text-muted-foreground">
+                Version {__APP_VERSION__}
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {launcher.appUpdate ? (
+                <div className="space-y-2">
+                  <p className="text-sm">
+                    Update available: <strong>{launcher.appUpdate.version}</strong>
+                  </p>
+                  {launcher.appUpdate.body && (
+                    <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+                      {launcher.appUpdate.body}
+                    </p>
+                  )}
+                  <Button
+                    onClick={() => void launcher.installAppUpdate()}
+                    disabled={launcher.appUpdateInstalling}
+                  >
+                    {launcher.appUpdateInstalling ? "Installing…" : "Download & Install"}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void launcher.checkAppUpdate()}
+                    disabled={launcher.appUpdateChecking}
+                  >
+                    <RefreshCw
+                      className={`h-4 w-4 mr-1 ${launcher.appUpdateChecking ? "animate-spin" : ""}`}
+                    />
+                    Check for launcher updates
+                  </Button>
+                  {!launcher.appUpdateChecking && (
+                    <span className="text-xs text-muted-foreground">Up to date</span>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <h2 className="text-[15px] font-semibold">Links</h2>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <p>
+                Source:{" "}
+                <a
+                  href="https://github.com/atef1995/LarpLauncher"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline"
+                >
+                  github.com/atef1995/LarpLauncher
+                </a>
+              </p>
+              <p>License: GPL-3.0-only</p>
             </CardContent>
           </Card>
           </TabsContent>

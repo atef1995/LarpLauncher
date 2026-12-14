@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import type {
   AppUpdate,
   Bootstrap,
@@ -91,6 +93,28 @@ export const api = {
   scanInstalls: () => invoke<ForeignInstall[]>("scan_installs"),
   inspectInstall: (path: string) => invoke<ForeignInstall>("inspect_install", { path }),
   importInstall: (path: string) => invoke<ForeignInstall>("import_install", { path }),
+
+  checkAppUpdate: async (): Promise<Update | null> => {
+    const update = await check();
+    return update;
+  },
+
+  installAppUpdate: async (update: Update): Promise<void> => {
+    await update.downloadAndInstall((event) => {
+      switch (event.event) {
+        case "Started":
+          console.log("Update download started", event.data.contentLength);
+          break;
+        case "Progress":
+          console.log("Update chunk", event.data.chunkLength);
+          break;
+        case "Finished":
+          console.log("Update download finished");
+          break;
+      }
+    });
+    await relaunch();
+  },
 };
 
 /** Turns a Tauri command rejection into a readable message. */

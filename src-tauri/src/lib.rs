@@ -48,6 +48,12 @@ pub fn run() {
             }
             state.launcher_log("launcher started");
             app.manage(state);
+
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_process::init())?;
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

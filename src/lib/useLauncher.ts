@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { toast as sonner } from "sonner";
 import { api, errorText } from "./api";
 import { bytes } from "./format";
@@ -50,6 +51,11 @@ export function useLauncher() {
   const [hardware, setHardware] = useState<HardwareReply | null>(null);
   const [disk, setDisk] = useState<DiskInfo | null>(null);
   const [moving, setMoving] = useState<MoveProgress | null>(null);
+
+  // --- Launcher self-update state ---
+  const [appUpdate, setAppUpdate] = useState<Update | null>(null);
+  const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
 
   const refreshTimer = useRef<number | null>(null);
   const autoChecked = useRef(false);
@@ -471,6 +477,35 @@ export function useLauncher() {
 
   const dismissCrash = useCallback(() => setCrash(null), []);
 
+  const checkAppUpdate = useCallback(
+    async (silent = false) => {
+      setAppUpdateChecking(true);
+      try {
+        const update = await api.checkAppUpdate();
+        setAppUpdate(update);
+        if (!silent && !update) toast("success", "Launcher is up to date.");
+        if (!silent && update) toast("info", `Launcher update available: ${update.version}`);
+      } catch (error) {
+        if (!silent) toast("error", errorText(error));
+      } finally {
+        setAppUpdateChecking(false);
+      }
+    },
+    [toast],
+  );
+
+  const installAppUpdate = useCallback(async () => {
+    if (!appUpdate) return;
+    setAppUpdateInstalling(true);
+    try {
+      await api.installAppUpdate(appUpdate);
+      // relaunch happens inside installAppUpdate; this line is unreachable
+    } catch (error) {
+      toast("error", errorText(error));
+      setAppUpdateInstalling(false);
+    }
+  }, [appUpdate, toast]);
+
   const refreshDisk = useCallback(
     async (path?: string) => {
       const target = path ?? boot?.paths.dataRoot;
@@ -544,8 +579,11 @@ export function useLauncher() {
   useEffect(() => {
     if (!boot || autoChecked.current) return;
     autoChecked.current = true;
-    if (boot.config.autoCheckUpdates) void checkUpdates(true);
-  }, [boot, checkUpdates]);
+    if (boot.config.autoCheckUpdates) {
+      void checkUpdates(true);
+      void checkAppUpdate(true);
+    }
+  }, [boot, checkUpdates, checkAppUpdate]);
 
   // Detect the hardware once; Settings can force a refresh.
   useEffect(() => {
@@ -608,6 +646,11 @@ export function useLauncher() {
     moveDataFolder,
     clearCache,
     dismissCrash,
+    appUpdate,
+    appUpdateChecking,
+    appUpdateInstalling,
+    checkAppUpdate,
+    installAppUpdate,
   };
 }
 
