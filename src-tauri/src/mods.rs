@@ -1004,7 +1004,7 @@ mod tests {
 
     #[test]
     fn reinstalling_drops_files_the_new_record_no_longer_creates() {
-        let root = temp("stale");
+        let root = temp("stale-record");
         let runner = root.join("runner");
         std::fs::create_dir_all(runner.join("mods")).unwrap();
         std::fs::write(runner.join("mods").join("X.dll"), b"old").unwrap();
