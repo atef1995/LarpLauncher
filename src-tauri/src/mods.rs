@@ -1030,6 +1030,57 @@ mod tests {
     }
 
     #[test]
+    fn catalog_entries_put_plugins_where_the_loader_reads_them() {
+        let root = temp("catalog-paths");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(&runner).unwrap();
+        let backups = root.join("mod-backups");
+
+        // palmline ships a wrapper folder; its DLLs belong in mods/, with the
+        // core DLL keeping its palmline/ subfolder (see its README).
+        let palm_zip = root.join("palm.zip");
+        write_zip(
+            &palm_zip,
+            &[
+                ("palmline/Install.cmd", b"installer"),
+                ("palmline/palmline.dll", b"menu"),
+                ("palmline/palmline/palmline_core.dll", b"core"),
+            ],
+        );
+        let palm = profiles()
+            .into_iter()
+            .find(|p| p.id == "palmline")
+            .unwrap();
+        install_archive(&runner, &palm_zip, &backups, &palm).unwrap();
+        assert!(runner.join("mods").join("palmline.dll").is_file());
+        assert!(runner
+            .join("mods")
+            .join("palmline")
+            .join("palmline_core.dll")
+            .is_file());
+        assert!(!runner.join("palmline").exists());
+
+        // MKTrainer's setup copies its one DLL into the runner's mods folder.
+        let mk_zip = root.join("mk.zip");
+        write_zip(
+            &mk_zip,
+            &[
+                ("mktrainervi.dll", b"trainer"),
+                ("README.txt", b"docs"),
+                ("MKTrainer-Setup.cmd", b"installer"),
+            ],
+        );
+        let mk = profiles()
+            .into_iter()
+            .find(|p| p.id == "mktrainer")
+            .unwrap();
+        install_archive(&runner, &mk_zip, &backups, &mk).unwrap();
+        assert!(runner.join("mods").join("mktrainervi.dll").is_file());
+        assert!(!runner.join("mktrainervi.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn reinstalling_refreshes_the_backup_instead_of_stacking_them() {
         let root = temp("reinstall");
         let runner = root.join("runner");
