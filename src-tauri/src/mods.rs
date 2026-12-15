@@ -41,6 +41,12 @@ pub struct ModProfile {
     /// Folder inside the runner that `take`d files land in (empty = keep the
     /// archive's own path). ViceHook is documented for `mods/`, not `bin/`.
     pub target: String,
+    /// Archive path (as written, `/` separators) → the path it must be installed
+    /// as. ViceHook only loads `.asi` beside ViceHook.dll, and the runner's own
+    /// loader grabs loose `.dll` mods first, before ViceHook is initialised, so a
+    /// plugin shipped as a plain `.dll` is renamed to `.asi` here.
+    #[serde(default)]
+    pub rename: BTreeMap<String, String>,
     /// "mod" (default) or "runtime" — a prerequisite shown above the browser
     /// rather than as a card in it.
     pub role: String,
@@ -313,12 +319,19 @@ fn wanted(profile: &ModProfile, rel: &str) -> bool {
 /// Where an archive file lands inside the runner. A `take` entry can redirect
 /// its files into `target` (ViceHook's bin/ files belong in the mods folder).
 fn dest_rel(profile: &ModProfile, rel: &Path) -> PathBuf {
+    let archive_rel = rel_string(rel);
+    let renamed = profile
+        .rename
+        .iter()
+        .find(|(from, _)| from.trim().eq_ignore_ascii_case(&archive_rel))
+        .map(|(_, to)| PathBuf::from(to.trim()));
+    let rel = renamed.unwrap_or_else(|| rel.to_path_buf());
     if profile.target.trim().is_empty() {
-        return rel.to_path_buf();
+        return rel;
     }
     match rel.file_name() {
         Some(name) => PathBuf::from(profile.target.trim()).join(name),
-        None => rel.to_path_buf(),
+        None => rel,
     }
 }
 
@@ -400,6 +413,30 @@ pub fn is_intact(runner_root: &Path, record: &ModRecord) -> bool {
         .iter()
         .chain(record.replaced.iter())
         .all(|rel| runner_root.join(rel).exists())
+}
+
+/// Deletes files the previous record created that the new install no longer
+/// lists, so a rename (or an entry that moved folders) does not leave the old
+/// copy behind for the loader to pick up. Paths another mod also owns are kept.
+fn drop_stale_files(
+    runner_root: &Path,
+    old: &ModRecord,
+    created: &[String],
+    replaced: &[String],
+    claimed: &[String],
+) -> usize {
+    let mut dropped = 0usize;
+    for rel in &old.created {
+        if created.contains(rel) || replaced.contains(rel) || claimed.contains(rel) {
+            continue;
+        }
+        let target = runner_root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if std::fs::remove_file(&target).is_ok() {
+            dropped += 1;
+            prune_empty_parents(&target, runner_root);
+        }
+    }
+    dropped
 }
 
 /// Deletes the files this mod created (skipping any another installed mod also
@@ -610,6 +647,7 @@ async fn install_one(
     std::fs::create_dir_all(&downloads)
         .map_err(|e| format!("create {}: {e}", downloads.display()))?;
     let download = downloads.join(format!("mod-{}-{}", profile.id, asset.name));
+    let previous = Manifest::load(&st.data_root()).get(runner_id, &profile.id).cloned();
 
     let result = async {
         download_asset(&st.client, &asset, &download).await?;
@@ -621,6 +659,10 @@ async fn install_one(
     let outcome = result?;
 
     let mut manifest = Manifest::load(&st.data_root());
+    if let Some(old) = &previous {
+        let claimed = manifest.claimed_by_others(runner_id, &profile.id);
+        drop_stale_files(root, old, &outcome.created, &outcome.replaced, &claimed);
+    }
     manifest.set(
         runner_id,
         &profile.id,
@@ -933,6 +975,57 @@ mod tests {
         // Everything the prerequisite does not need stays out of the runner.
         assert!(!runner.join("bin").exists());
         assert!(!runner.join("install.bat").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_renamed_plugin_lands_with_the_extension_vicehook_loads() {
+        let root = temp("rename");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(&runner).unwrap();
+        let archive = root.join("mod.zip");
+        write_zip(&archive, &[("mods/BetterMoneyTransfer.dll", b"plugin")]);
+        let profile = ModProfile {
+            id: "better-money-transfer".into(),
+            rename: std::collections::BTreeMap::from([(
+                "mods/BetterMoneyTransfer.dll".to_string(),
+                "mods/BetterMoneyTransfer.asi".to_string(),
+            )]),
+            ..Default::default()
+        };
+
+        let out = install_archive(&runner, &archive, &root.join("mod-backups"), &profile).unwrap();
+
+        assert_eq!(out.created, vec!["mods/BetterMoneyTransfer.asi".to_string()]);
+        assert!(runner.join("mods").join("BetterMoneyTransfer.asi").is_file());
+        assert!(!runner.join("mods").join("BetterMoneyTransfer.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstalling_drops_files_the_new_record_no_longer_creates() {
+        let root = temp("stale");
+        let runner = root.join("runner");
+        std::fs::create_dir_all(runner.join("mods")).unwrap();
+        std::fs::write(runner.join("mods").join("X.dll"), b"old").unwrap();
+        std::fs::write(runner.join("mods").join("shared.dll"), b"shared").unwrap();
+
+        let old = ModRecord {
+            created: vec!["mods/X.dll".to_string(), "mods/shared.dll".to_string()],
+            replaced: vec![],
+            ..Default::default()
+        };
+        let dropped = drop_stale_files(
+            &runner,
+            &old,
+            &["mods/X.asi".to_string()],
+            &[],
+            &["mods/shared.dll".to_string()],
+        );
+
+        assert_eq!(dropped, 1);
+        assert!(!runner.join("mods").join("X.dll").exists());
+        assert!(runner.join("mods").join("shared.dll").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
