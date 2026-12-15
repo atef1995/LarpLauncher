@@ -99,6 +99,9 @@
     "homepage": "https://github.com/neocromicon/BetterMoneyTransfer",
     "note": "",
     "skip": ["README.md", "LICENSE", "CHANGELOG.md", "licenses"],
+    "rename": {
+      "mods/BetterMoneyTransfer.dll": "mods/BetterMoneyTransfer.asi"
+    },
     "tags": ["quality of life"]
   },
   {
