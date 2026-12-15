@@ -303,6 +303,29 @@ async fn install_release(
         },
     )?;
     let _ = std::fs::remove_file(&download);
+
+    // Runtimes are fetched separately (VODKA's own script), so a package that
+    // ships without them can leave a working install unable to start. The card
+    // shows the same state; say it in the console too, right after the install.
+    let missing: Vec<&str> = p
+        .runtimes
+        .requires
+        .iter()
+        .map(String::as_str)
+        .filter(|rel| !install.join(rel).is_file())
+        .collect();
+    if !missing.is_empty() {
+        st.emit_log(
+            app,
+            &p.id,
+            &format!(
+                "Runtimes missing ({}). Install them from this card's menu before playing.",
+                missing.join(", ")
+            ),
+            "launcher",
+        );
+    }
+
     st.emit_log(app, &p.id, &format!("Installed {tag}. You can play now."), "launcher");
     Ok(())
 }
@@ -690,8 +713,65 @@ async fn capture(argv: &[String], cwd: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_version, find_asset, is_newer, GhAsset, GhRelease};
+    use super::{disk_version, find_asset, is_newer, stage_and_swap, GhAsset, GhRelease};
+    use crate::catalog;
     use std::path::PathBuf;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ll-version-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_zip(path: &std::path::Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, body) in files {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_full_update_keeps_the_runtimes_the_package_does_not_ship() {
+        let root = temp("preserve-runtimes");
+        let install = root.join("vodka");
+        std::fs::create_dir_all(install.join("D3D12")).unwrap();
+        std::fs::write(install.join("D3D12").join("D3D12Core.dll"), b"runtime").unwrap();
+        std::fs::write(install.join("SDL3.dll"), b"sdl").unwrap();
+        std::fs::write(install.join("bindings.ini"), b"pads").unwrap();
+        std::fs::create_dir_all(install.join("mods")).unwrap();
+        std::fs::write(install.join("mods").join("ViceHook.dll"), b"hook").unwrap();
+        std::fs::write(install.join("vodka.exe"), b"old").unwrap();
+
+        let archive = root.join("vodka-win64.zip");
+        write_zip(
+            &archive,
+            &[("vodka.exe", b"new"), ("README.md", b"docs")],
+        );
+        let profile = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "vodka")
+            .unwrap();
+
+        stage_and_swap(&profile, &archive, &install).unwrap();
+
+        // The package wins for files it ships.
+        assert_eq!(std::fs::read(install.join("vodka.exe")).unwrap(), b"new");
+        // Runtimes and mods are fetched/owned outside the package and survive.
+        assert_eq!(
+            std::fs::read(install.join("D3D12").join("D3D12Core.dll")).unwrap(),
+            b"runtime"
+        );
+        assert!(install.join("SDL3.dll").is_file());
+        assert_eq!(std::fs::read(install.join("bindings.ini")).unwrap(), b"pads");
+        assert!(install.join("mods").join("ViceHook.dll").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn release(tag: &str, prerelease: bool, assets: &[&str]) -> GhRelease {
         GhRelease {
@@ -729,13 +809,6 @@ mod tests {
         assert!(!is_newer("v1.3.0", "v1.3.0"));
         assert!(!is_newer("v1.2.0", "v1.3.0"));
         assert!(is_newer("v1.3.0", ""));
-    }
-
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ll-version-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]
