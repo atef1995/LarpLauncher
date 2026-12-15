@@ -123,6 +123,39 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
     key(latest) > key(installed)
 }
 
+/// The version a runner reports about itself inside its own folder. Another
+/// launcher — or the runner's own updater, as VODKA's launcher does — replaces
+/// those files while our state.json keeps the tag we installed, so the recorded
+/// version goes stale. `None` when the folder carries no marker at all.
+pub fn disk_version(dir: &Path) -> Option<String> {
+    for file in ["BUILD.txt", "build.txt", "VERSION.txt"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(file)) {
+            if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
+                return Some(line.chars().take(80).collect());
+            }
+        }
+    }
+    // VODKA ships a changelog whose first heading names the running build:
+    // `## 0.7.2 - Launcher redesign, …`.
+    if let Ok(changelog) = std::fs::read_to_string(dir.join("CHANGELOG.md")) {
+        for line in changelog.lines() {
+            let Some(rest) = line.trim().strip_prefix("## ") else { continue };
+            let token = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_start_matches(['v', 'V']);
+            let looks_like_version = token.starts_with(|c: char| c.is_ascii_digit())
+                && token.contains('.')
+                && token.chars().all(|c| c.is_ascii_digit() || c == '.');
+            if looks_like_version {
+                return Some(format!("v{token}"));
+            }
+        }
+    }
+    None
+}
+
 pub async fn run_install(
     app: &AppHandle,
     st: &AppState,
@@ -657,7 +690,8 @@ async fn capture(argv: &[String], cwd: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_asset, is_newer, GhAsset, GhRelease};
+    use super::{disk_version, find_asset, is_newer, GhAsset, GhRelease};
+    use std::path::PathBuf;
 
     fn release(tag: &str, prerelease: bool, assets: &[&str]) -> GhRelease {
         GhRelease {
@@ -696,5 +730,30 @@ mod tests {
         assert!(!is_newer("v1.2.0", "v1.3.0"));
         assert!(is_newer("v1.3.0", ""));
     }
-}
 
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ll-version-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_the_version_a_runner_writes_into_its_folder() {
+        let build = temp("build");
+        std::fs::write(build.join("BUILD.txt"), b"\nLarpCity v1.3.0 - Windows NVIDIA\n").unwrap();
+        assert_eq!(disk_version(&build), Some("LarpCity v1.3.0 - Windows NVIDIA".to_string()));
+
+        // VODKA's own launcher refreshes CHANGELOG.md but writes no BUILD.txt.
+        let changelog = temp("changelog");
+        std::fs::write(
+            changelog.join("CHANGELOG.md"),
+            b"# Changelog\n\n## 0.7.2 - Launcher redesign\n\nnotes\n",
+        )
+        .unwrap();
+        assert_eq!(disk_version(&changelog), Some("v0.7.2".to_string()));
+
+        let empty = temp("empty");
+        assert_eq!(disk_version(&empty), None);
+    }
+}
