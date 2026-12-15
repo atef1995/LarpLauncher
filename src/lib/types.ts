@@ -166,6 +166,11 @@ export type Recommendation = {
   settings: RecSetting[];
 };
 
+export type AppliedRecommendation = {
+  changes: string[];
+  skipped: string[];
+};
+
 export type HardwareReply = {
   hardware: HardwareInfo;
   recommendation: Recommendation;

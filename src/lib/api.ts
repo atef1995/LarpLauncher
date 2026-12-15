@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type {
+  AppliedRecommendation,
   Bootstrap,
   CacheReport,
   Config,
@@ -72,7 +73,7 @@ export const api = {
 
   hardwareInfo: (force = false) => invoke<HardwareReply>("hardware_info", { force }),
 
-  applyRecommendation: (id: string) => invoke<string[]>("apply_recommendation", { id }),
+  applyRecommendation: (id: string) => invoke<AppliedRecommendation>("apply_recommendation", { id }),
 
   readRunnerSettings: (id: string) => invoke<RunnerSettings>("read_runner_settings", { id }),
   writeRunnerSettings: (id: string, patches: SettingPatch[]) =>

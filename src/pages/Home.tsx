@@ -36,13 +36,14 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
 
   const rec = hardware?.recommendation ?? null;
   const recGpu = rec ? (rec.runnerId === "larp-amd" ? "amd" : "nvidia") : null;
-  // Hide once the saved profile already matches the machine.
+  // Hide once the machine profile is saved. The runner is not part of this:
+  // Apply writes to whichever runner is installed, it does not switch people
+  // off VODKA onto the recommended LarpCity build.
   const recApplied =
     !!rec &&
     !!boot &&
     boot.config.consoleMode === rec.consoleMode &&
-    boot.config.gpu === recGpu &&
-    boot.config.selectedRunner === rec.runnerId;
+    boot.config.gpu === recGpu;
   const recChips = rec
     ? rec.settings.filter((item) => ["stream_budget", "texture_detail", "upscaler"].includes(item.key))
     : [];

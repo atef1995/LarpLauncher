@@ -187,33 +187,51 @@ export function useLauncher() {
     [toast],
   );
 
-  /// Saves the hardware-recommended console/GPU runner and writes every
-  /// recommended ini value. Shared by Home and Settings so both act alike.
+  /// Saves the machine's console/GPU profile and writes every recommended ini
+  /// value to the runner the user actually runs. The recommended LarpCity build
+  /// is only switched to when nothing else is installed: pressing Apply must not
+  /// pull a VODKA owner off their runner.
   const applyRecommendation = useCallback(async () => {
     const reply = hardware;
     if (!reply) return null;
     const rec = reply.recommendation;
     const gpu = rec.runnerId === "larp-amd" ? "amd" : "nvidia";
 
+    const isInstalled = (id: string) =>
+      !!boot?.runners.find((runner) => runner.id === id)?.installed;
+    const selected = boot?.config.selectedRunner ?? "";
+    const target = isInstalled(selected)
+      ? selected
+      : isInstalled(rec.runnerId)
+        ? rec.runnerId
+        : rec.runnerId;
+    const switchRunner = target !== selected;
+
     const saved = await saveSettings({
       consoleMode: rec.consoleMode as "off" | "x" | "s",
       gpu,
-      selectedRunner: rec.runnerId,
+      ...(switchRunner ? { selectedRunner: target } : {}),
     });
     if (!saved) return null;
 
-    if (!boot?.runners.find((item) => item.id === rec.runnerId)?.installed) {
+    if (!isInstalled(target)) {
       toast("info", "Profile saved. Install the runner, then apply again to write the ini settings.");
       return saved;
     }
 
     try {
-      const changes = await api.applyRecommendation(rec.runnerId);
+      const applied = await api.applyRecommendation(target);
+      const applied_summary =
+        applied.changes.length > 0
+          ? `Applied to ${target}: ${applied.changes.join(", ")}.`
+          : `${target} already matches the recommendation.`;
+      const skipped_summary =
+        applied.skipped.length > 0
+          ? ` Left alone: ${applied.skipped.join(", ")}.`
+          : "";
       toast(
-        "success",
-        changes.length > 0
-          ? `Recommended setup applied: ${changes.join(", ")}.`
-          : "Setup already matched the recommendation.",
+        applied.changes.length > 0 || applied.skipped.length === 0 ? "success" : "info",
+        applied_summary + skipped_summary,
       );
     } catch (error) {
       toast("error", errorText(error));

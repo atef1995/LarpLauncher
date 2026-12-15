@@ -165,38 +165,45 @@ $hags = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDriver
     }
     .to_string();
 
-    info.vram_mb = detect_vram(&info.gpu_vendor);
+    info.vram_mb = detect_vram(&info.gpu, &info.gpu_vendor);
     if info.vram_mb == 0 {
         info.detection_note = "VRAM size could not be read".to_string();
     }
     info
 }
 
-fn detect_vram(vendor: &str) -> u64 {
+fn detect_vram(gpu: &str, vendor: &str) -> u64 {
     // NVIDIA reports the true size; WMI's AdapterRAM is capped at 4 GB.
     if vendor == "nvidia" {
         if let Ok(output) = Command::new("nvidia-smi")
-            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
             if output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);
-                if let Some(first) = text.lines().next() {
-                    if let Ok(mb) = first.trim().parse::<u64>() {
-                        return mb;
-                    }
+                let entries: Vec<(String, u64)> = text
+                    .lines()
+                    .filter_map(|line| {
+                        let (name, mb) = line.split_once(',')?;
+                        Some((name.trim().to_string(), mb.trim().parse::<u64>().ok()?))
+                    })
+                    .collect();
+                let mb = pick_memory(gpu, &entries);
+                if mb > 0 {
+                    return mb;
                 }
             }
         }
     }
 
-    // Every adapter keeps its real memory size here as bytes.
+    // Every adapter keeps its real memory size here, next to its description,
+    // so the entry for the card we picked is used rather than the largest one
+    // (a laptop's second adapter or an eGPU would otherwise win).
     let script = r#"
-Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue |
-  ForEach-Object { $_.'HardwareInformation.qwMemorySize' } |
-  Sort-Object -Descending |
-  Select-Object -First 1
+Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -ErrorAction SilentlyContinue |
+  Where-Object { $_.'HardwareInformation.qwMemorySize' -gt 0 } |
+  ForEach-Object { '{0}|{1}' -f $_.'HardwareInformation.qwMemorySize', $_.DriverDesc }
 "#;
     if let Ok(output) = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -204,14 +211,54 @@ Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -Na
         .output()
     {
         let text = String::from_utf8_lossy(&output.stdout);
-        if let Ok(bytes) = text.trim().parse::<u64>() {
-            let mb = bytes / 1024 / 1024;
-            if mb > 0 {
-                return mb;
-            }
-        }
+        let entries: Vec<(String, u64)> = text
+            .lines()
+            .filter_map(|line| {
+                let (bytes, name) = line.split_once('|')?;
+                Some((
+                    name.trim().to_string(),
+                    bytes.trim().parse::<u64>().ok()? / 1024 / 1024,
+                ))
+            })
+            .collect();
+        return pick_memory(gpu, &entries);
     }
     0
+}
+
+/// The memory of the adapter we identified. Exact name matching is fragile
+/// (WMI says "Intel(R) UHD Graphics 630", the registry may say
+/// "Intel(R) UHD Graphics 630"), so a name contained in the other counts; with
+/// no match at all the largest adapter is the best guess and the old
+/// behaviour.
+fn pick_memory(gpu: &str, entries: &[(String, u64)]) -> u64 {
+    let wanted = gpu.trim().to_ascii_lowercase();
+    if !wanted.is_empty() {
+        if let Some((_, mb)) = entries.iter().find(|(name, _)| {
+            let name = name.to_ascii_lowercase();
+            name.contains(&wanted) || wanted.contains(name.trim())
+        }) {
+            return *mb;
+        }
+    }
+    entries.iter().map(|(_, mb)| *mb).max().unwrap_or(0)
+}
+
+/// Integrated adapters share system memory, so a profile cut for a dedicated
+/// card's VRAM does not describe them.
+fn is_integrated(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "uhd graphics",
+        "hd graphics",
+        "iris",
+        "vega",
+        "radeon(tm) graphics",
+        "radeon graphics",
+        "arc(tm) graphics",
+    ]
+    .iter()
+    .any(|marker| name.contains(marker))
 }
 
 pub fn recommend(hw: &HardwareInfo) -> Recommendation {
@@ -232,7 +279,11 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
     } else if hw.vram_mb >= 6_000 {
         ("s", Some(2_000), "Series S · 1080p · stream budget 2000 MB")
     } else if hw.vram_mb > 0 {
-        ("s", Some(1_800), "Series S · 1080p · stream budget 1800 MB")
+        (
+            "s",
+            Some(1_800),
+            "Series S · 1080p · 1800 MB budget, below the ~6 GB the title wants",
+        )
     } else {
         ("s", None, "Series S · safe profile (VRAM unknown)")
     };
@@ -244,10 +295,26 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
     if hw.gpu_vendor == "intel" {
         notes.push("Intel Arc detected: no dedicated build exists, so the NVIDIA stable package is the closest fit.".to_string());
     }
+    if hw.gpu_vendor == "unknown" {
+        notes.push(if hw.gpu.is_empty() {
+            "No GPU was identified: the NVIDIA package and FSR are the safe fallback.".to_string()
+        } else {
+            format!(
+                "{} is not a vendor with a dedicated build: the NVIDIA package and FSR are the safe fallback.",
+                hw.gpu
+            )
+        });
+    }
+    if hw.vram_mb > 0 && hw.vram_mb < 6_000 {
+        notes.push("This card is below the ~6 GB the title wants: expect stutter even on series-s, so run 1080p with texture detail already one level down.".to_string());
+    }
+    if is_integrated(&hw.gpu) {
+        notes.push("Integrated graphics detected: the title expects a dedicated card, so the VRAM tier above describes only a slice of shared system memory.".to_string());
+    }
     if hw.vram_mb > 0 && hw.vram_mb <= 10_000 {
         notes.push("Cards up to about 10 GB should use series-s.cmd: series-x.cmd allocates bigger heaps and thrashes a small card.".to_string());
     }
-    if (8_000..10_000).contains(&hw.vram_mb) {
+    if (8_000..=10_000).contains(&hw.vram_mb) {
         notes.push("On 8 GB: 2000–2500 MB is the safe budget at 1080p, 2500 MB at 1440p. If it still ends with 0x887A0005, drop texture_detail one level.".to_string());
     }
     if (12_000..16_000).contains(&hw.vram_mb) {
@@ -321,16 +388,25 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
         },
     });
 
-    let upscaler = if hw.gpu_vendor == "amd" { "fsr" } else { "dlss" };
+    let upscaler = recommended_upscaler(hw);
+    let upscaler_why = match upscaler {
+        "dlss" => "DLSS keeps the render size down while the output stays sharp.",
+        "fsr" if hw.gpu_vendor == "intel" => {
+            "Intel has no DLSS and settings.ini has no XeSS value; FSR runs on Arc and is the supported path."
+        }
+        "fsr" if hw.gpu_vendor == "nvidia" => {
+            "This NVIDIA card has no RT cores, so DLSS is unavailable; FSR runs on it."
+        }
+        "fsr" if hw.gpu_vendor == "unknown" => {
+            "Unknown vendor, so FSR: it runs on any D3D12 card, unlike DLSS."
+        }
+        _ => "FSR is the Radeon path the layer supports.",
+    };
     settings.push(RecSetting {
         file: "settings.ini".into(),
         key: "upscaler".into(),
         value: upscaler.into(),
-        why: if upscaler == "fsr" {
-            "FSR is the Radeon path the layer supports.".into()
-        } else {
-            "DLSS keeps the render size down while the output stays sharp.".into()
-        },
+        why: upscaler_why.into(),
     });
 
     if hw.gpu_vendor == "nvidia" {
@@ -364,6 +440,20 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
     }
 }
 
+/// The upscaler this machine can actually run. Vendor alone is not enough:
+/// a GTX 10/16-series is NVIDIA but has no RT cores for DLSS, and Intel has
+/// no DLSS at all.
+pub(crate) fn recommended_upscaler(hw: &HardwareInfo) -> &'static str {
+    // settings.ini accepts only default, off, dlss, fsr and dittosr, so an
+    // Intel Arc (which ships an XeSS runtime but no XeSS setting) falls back
+    // to FSR like any other non-RTX card.
+    match hw.gpu_vendor.as_str() {
+        "amd" | "intel" | "unknown" => "fsr",
+        _ if is_rtx(&hw.gpu) => "dlss",
+        _ => "fsr",
+    }
+}
+
 pub(crate) fn is_rtx20_or_30(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("rtx 20") || name.contains("rtx 30") || name.contains("rtx20") || name.contains("rtx30")
@@ -384,7 +474,14 @@ mod tests {
     use super::*;
 
     fn hw(vendor: &str, vram: u64) -> HardwareInfo {
+        let gpu = match vendor {
+            "nvidia" => "NVIDIA GeForce RTX 3070",
+            "amd" => "AMD Radeon RX 6700 XT",
+            "intel" => "Intel Arc A770",
+            other => other,
+        };
         HardwareInfo {
+            gpu: gpu.to_string(),
             gpu_vendor: vendor.to_string(),
             vram_mb: vram,
             os_build: 22631,
@@ -392,6 +489,80 @@ mod tests {
             cores: 8,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_upscaler_follows_the_card_not_only_the_vendor() {
+        // DLSS needs RT cores: a GTX 16-series is NVIDIA but cannot run it.
+        let mut gtx = hw("nvidia", 6_000);
+        gtx.gpu = "NVIDIA GeForce GTX 1660 SUPER".into();
+        assert_eq!(upscaler_of(&recommend(&gtx)), "fsr");
+
+        // Intel has no DLSS, and settings.ini has no XeSS value, so FSR.
+        assert_eq!(upscaler_of(&recommend(&hw("intel", 8_000))), "fsr");
+        // Unknown vendors get the one upscaler every D3D12 card can run.
+        assert_eq!(upscaler_of(&recommend(&hw("unknown", 8_000))), "fsr");
+        assert_eq!(upscaler_of(&recommend(&hw("nvidia", 24_000))), "dlss");
+    }
+
+    #[test]
+    fn a_card_below_six_gigabytes_is_called_out() {
+        let rec = recommend(&hw("nvidia", 4_000));
+        assert!(rec
+            .notes
+            .iter()
+            .any(|note| note.contains("below the ~6 GB")));
+        assert!(rec.headline.contains("below the ~6 GB"));
+    }
+
+    #[test]
+    fn the_memory_of_the_detected_adapter_is_used_not_another_one() {
+        let adapters = vec![
+            ("Intel(R) UHD Graphics 630".to_string(), 128),
+            ("NVIDIA GeForce RTX 4070".to_string(), 12_282),
+            ("AMD Radeon(TM) Graphics".to_string(), 512),
+        ];
+        assert_eq!(pick_memory("NVIDIA GeForce RTX 4070", &adapters), 12_282);
+        // WMI and the registry word the same adapter differently.
+        assert_eq!(pick_memory("Intel(R) UHD Graphics 630", &adapters), 128);
+        // Unknown name keeps the old "largest adapter" guess.
+        assert_eq!(pick_memory("Some Adapter", &adapters), 12_282);
+        assert_eq!(pick_memory("anything", &[]), 0);
+    }
+
+    #[test]
+    fn integrated_adapters_are_recognised_and_called_out() {
+        for integrated in [
+            "Intel(R) UHD Graphics 630",
+            "Intel(R) Iris(R) Xe Graphics",
+            "AMD Radeon(TM) Graphics",
+            "AMD Radeon Vega 8",
+            "Intel(R) Arc(TM) Graphics",
+        ] {
+            assert!(is_integrated(integrated), "{integrated} should be integrated");
+        }
+        for dedicated in [
+            "NVIDIA GeForce RTX 4070",
+            "AMD Radeon RX 6700 XT",
+            "Intel Arc A770",
+        ] {
+            assert!(!is_integrated(dedicated), "{dedicated} should be dedicated");
+        }
+
+        let mut machine = hw("intel", 128);
+        machine.gpu = "Intel(R) UHD Graphics 630".into();
+        let rec = recommend(&machine);
+        assert!(rec
+            .notes
+            .iter()
+            .any(|note| note.contains("Integrated graphics")));
+    }
+
+    #[test]
+    fn an_unknown_vendor_says_which_fallback_it_used() {
+        let rec = recommend(&hw("unknown", 8_000));
+        assert!(rec.notes.iter().any(|note| note.contains("FSR")));
+        assert!(rec.notes.iter().any(|note| note.contains("fallback")));
     }
 
     #[test]
@@ -415,6 +586,10 @@ mod tests {
         let mut machine = hw("nvidia", 8000);
         machine.os_build = 19045;
         assert!(recommend(&machine).notes.iter().any(|n| n.contains("Windows 10")));
+    }
+
+    fn upscaler_of(rec: &Recommendation) -> String {
+        setting(rec, "upscaler").value.clone()
     }
 
     fn setting<'a>(rec: &'a Recommendation, key: &str) -> &'a RecSetting {

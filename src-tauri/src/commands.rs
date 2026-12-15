@@ -609,6 +609,49 @@ fn write_ini_value(path: &Path, key: &str, value: &str) -> Result<bool, String> 
     Ok(true)
 }
 
+/// What Apply did: values it wrote, and values it left alone because the
+/// runner has no file for them (options.ini is LarpCity-only; VODKA keeps its
+/// stream budget in its own launcher).
+#[derive(serde::Serialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedRecommendation {
+    pub changes: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+fn write_recommendation(
+    options: Option<&Path>,
+    settings: Option<&Path>,
+    rec: &crate::hardware::Recommendation,
+) -> Result<AppliedRecommendation, String> {
+    let mut applied = AppliedRecommendation::default();
+    for setting in &rec.settings {
+        let path = match setting.file.as_str() {
+            "options.ini" => options,
+            _ => settings,
+        };
+        let Some(path) = path else {
+            applied.skipped.push(format!(
+                "{} = {} ({})",
+                setting.key,
+                setting.value,
+                if setting.file == "options.ini" {
+                    "this runner has no options.ini"
+                } else {
+                    "settings.ini is not created yet"
+                }
+            ));
+            continue;
+        };
+        if write_ini_value(path, &setting.key, &setting.value)? {
+            applied
+                .changes
+                .push(format!("{} = {}", setting.key, setting.value));
+        }
+    }
+    Ok(applied)
+}
+
 /// Applies every value the hardware recommendation names: options.ini
 /// (frame_rate, stream_budget) and the title's settings.ini
 /// (texture_detail, upscaler, nvapi_cvv, keep_graphics_pipelines).
@@ -617,7 +660,7 @@ pub async fn apply_recommendation(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<AppliedRecommendation, String> {
     find_profile(&id)?;
     if state.pid_of(&id).is_some() {
         return Err("Stop the runner before changing its settings.".to_string());
@@ -628,50 +671,41 @@ pub async fn apply_recommendation(
 
     let install = state.install_dir(&id);
     let options = install.join("options.ini");
-    if !options.is_file() {
-        return Err("options.ini is missing: install the runner first, then apply again.".to_string());
-    }
     let settings_ini = find_settings_ini(&install);
+    if !options.is_file() && settings_ini.is_none() {
+        return Err(
+            "Neither options.ini nor settings.ini exists yet: install the runner, launch it once, then apply again."
+                .to_string(),
+        );
+    }
 
     let hardware = crate::hardware::detect_cached(false);
     let rec = crate::hardware::recommend(&hardware);
+    let applied = write_recommendation(
+        options.as_path().is_file().then_some(options.as_path()),
+        settings_ini.as_deref(),
+        &rec,
+    )?;
 
-    let mut changes = Vec::new();
-    let mut missing_settings = false;
-    for setting in &rec.settings {
-        let path = if setting.file == "options.ini" {
-            &options
-        } else {
-            match settings_ini.as_ref() {
-                Some(path) => path,
-                None => {
-                    missing_settings = true;
-                    continue;
-                }
-            }
-        };
-        if write_ini_value(path, &setting.key, &setting.value)? {
-            changes.push(format!("{} = {}", setting.key, setting.value));
-        }
-    }
-
-    let mut message = if changes.is_empty() {
+    let mut message = if applied.changes.is_empty() {
         "Settings already match the recommendation.".to_string()
     } else {
-        format!("Applied: {}", changes.join(", "))
+        format!("Applied: {}", applied.changes.join(", "))
     };
-    if missing_settings {
-        message.push_str(" · settings.ini not found yet: launch the game once, then apply again for the layer settings.");
+    if !applied.skipped.is_empty() {
+        message.push_str(&format!(" · Left alone: {}", applied.skipped.join(", ")));
     }
     state.emit_log(&app, &id, &message, "launcher");
     state.launcher_log(&format!(
-        "recommendation applied id={id} changes={changes:?} settings_ini={}",
+        "recommendation applied id={id} changes={:?} skipped={:?} settings_ini={}",
+        applied.changes,
+        applied.skipped,
         settings_ini
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "missing".to_string())
     ));
-    Ok(changes)
+    Ok(applied)
 }
 
 #[tauri::command]
@@ -936,5 +970,48 @@ mod tests {
         assert_eq!(pick_tag("v0.7.2", None), "v0.7.2");
         // No marker at all keeps the recorded tag.
         assert_eq!(pick_tag("", None), "");
+    }
+
+    #[test]
+    fn a_runner_without_options_ini_still_gets_its_settings_ini_values() {
+        // VODKA installs have no options.ini at the runner root; its stream
+        // budget lives in VODKA's own launcher, so Apply must still write the
+        // settings.ini keys and report what it left alone.
+        let root = std::env::temp_dir().join(format!("ll-rec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let settings = root.join("settings.ini");
+        std::fs::write(&settings, "upscaler = dlss\ntexture_detail = default\n").unwrap();
+
+        let hardware = crate::hardware::HardwareInfo {
+            gpu: "NVIDIA GeForce RTX 3070".into(),
+            gpu_vendor: "nvidia".into(),
+            vram_mb: 8_000,
+            ram_gb: 32,
+            cores: 8,
+            os_build: 22631,
+            ..Default::default()
+        };
+        let rec = crate::hardware::recommend(&hardware);
+        let applied = write_recommendation(None, Some(&settings), &rec).unwrap();
+
+        assert!(applied
+            .changes
+            .iter()
+            .any(|change| change == "texture_detail = 1 level down"));
+        // Already dlss: unchanged values stay out of the change list.
+        assert!(!applied.changes.iter().any(|change| change.starts_with("upscaler")));
+        assert!(applied
+            .skipped
+            .iter()
+            .any(|entry| entry.contains("stream_budget") && entry.contains("no options.ini")));
+        assert!(applied
+            .skipped
+            .iter()
+            .any(|entry| entry.contains("frame_rate")));
+
+        let text = std::fs::read_to_string(&settings).unwrap();
+        assert!(text.contains("texture_detail = 1 level down"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
