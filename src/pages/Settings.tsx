@@ -527,8 +527,9 @@ export function Settings({ launcher }: { launcher: Launcher }) {
 
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <p className="text-[11.5px] text-muted-foreground">
-                      Sets the console profile, GPU profile and the stream budget in options.ini. Your game folder is
-                      kept.
+                      Sets the console profile and GPU profile, then writes the recommended keys into the selected
+                      runner's own files (the stream budget needs a runner that has options.ini, such as LarpCity).
+                      Your game folder is kept.
                     </p>
                     <Button variant="default" onClick={() => void applyRecommendation()}>
                       <Check />
