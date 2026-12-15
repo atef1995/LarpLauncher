@@ -1,5 +1,5 @@
 use crate::catalog::{self, Kind, RunnerProfile};
-use crate::config::{Config, SettingsPatch};
+use crate::config::{Config, RunnerRecord, SettingsPatch};
 use crate::install;
 use crate::process;
 use crate::state::AppState;
@@ -76,6 +76,26 @@ fn kind_name(kind: &Kind) -> &'static str {
     }
 }
 
+/// The version the install folder reports about itself, when it is newer than
+/// the tag we recorded. A runner's own launcher (VODKA's) updates the files in
+/// place and cannot touch our state.json, so the recorded tag goes stale and an
+/// already-updated runner would look out of date forever.
+fn on_disk_tag(state: &AppState, id: &str, record: &RunnerRecord) -> String {
+    if record.installed_at.is_empty() {
+        return record.tag.clone();
+    }
+    pick_tag(&record.tag, install::disk_version(&state.install_dir(id)))
+}
+
+/// Prefer the marker inside the folder when it is newer; never downgrade the
+/// recorded tag, so a leftover file cannot make an install claim an older build.
+fn pick_tag(recorded: &str, disk: Option<String>) -> String {
+    match disk {
+        Some(tag) if recorded.is_empty() || install::is_newer(&tag, recorded) => tag,
+        _ => recorded.to_string(),
+    }
+}
+
 fn view(st: &AppState, p: &RunnerProfile) -> RunnerView {
     let record = st.record(&p.id);
     let install_dir = st.install_dir(&p.id);
@@ -98,7 +118,7 @@ fn view(st: &AppState, p: &RunnerProfile) -> RunnerView {
         installed,
         source: record.source.clone(),
         install_dir: install_dir.to_string_lossy().to_string(),
-        tag: record.tag,
+        tag: on_disk_tag(st, &p.id, &record),
         installed_at: record.installed_at,
         state: st.state_of(&p.id),
         error: st.error_of(&p.id),
@@ -483,9 +503,10 @@ pub async fn check_updates(state: State<'_, AppState>) -> Result<Vec<UpdateInfo>
     let mut out = Vec::new();
     for p in catalog::profiles() {
         let record = state.record(&p.id);
+        let installed = on_disk_tag(&state, &p.id, &record);
         match install::latest_tag(&state.client, &p).await {
             Ok(Some(tag)) => out.push(UpdateInfo {
-                has_update: update_available(&tag, &record.tag, record.source == "adopted"),
+                has_update: update_available(&tag, &installed, record.source == "adopted"),
                 id: p.id,
                 latest_tag: Some(tag),
                 error: None,
@@ -899,5 +920,21 @@ mod tests {
         assert!(!update_available("v1.4.0", "v1.3.0", true));
         assert!(update_available("v1.4.0", "v1.3.0", false));
         assert!(!update_available("v1.4.0", "", false));
+    }
+
+    #[test]
+    fn a_runner_that_updated_itself_is_not_out_of_date() {
+        // VODKA's own launcher refreshed the folder to 0.7.2 while state.json
+        // still says v0.6.3; the newest release is that same 0.7.2.
+        let tag = pick_tag("v0.6.3", Some("v0.7.2".to_string()));
+        assert_eq!(tag, "v0.7.2");
+        assert!(!update_available("v0.7.2", &tag, false));
+        // The same folder still hears about a genuinely newer release.
+        assert!(update_available("v0.7.3", &tag, false));
+        // A stale marker left in the folder must not downgrade the record.
+        assert_eq!(pick_tag("v0.7.2", Some("v0.6.3".to_string())), "v0.7.2");
+        assert_eq!(pick_tag("v0.7.2", None), "v0.7.2");
+        // No marker at all keeps the recorded tag.
+        assert_eq!(pick_tag("", None), "");
     }
 }

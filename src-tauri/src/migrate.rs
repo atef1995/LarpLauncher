@@ -83,14 +83,7 @@ fn detect(dir: &Path) -> Option<(String, String)> {
 }
 
 fn version_of(dir: &Path) -> String {
-    for file in ["BUILD.txt", "build.txt", "VERSION.txt"] {
-        if let Ok(text) = fs::read_to_string(dir.join(file)) {
-            if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
-                return line.chars().take(80).collect();
-            }
-        }
-    }
-    String::new()
+    crate::install::disk_version(dir).unwrap_or_default()
 }
 
 /// Sums file sizes and counts. Skips machine-specific folders.
