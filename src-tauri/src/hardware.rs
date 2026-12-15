@@ -165,38 +165,45 @@ $hags = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDriver
     }
     .to_string();
 
-    info.vram_mb = detect_vram(&info.gpu_vendor);
+    info.vram_mb = detect_vram(&info.gpu, &info.gpu_vendor);
     if info.vram_mb == 0 {
         info.detection_note = "VRAM size could not be read".to_string();
     }
     info
 }
 
-fn detect_vram(vendor: &str) -> u64 {
+fn detect_vram(gpu: &str, vendor: &str) -> u64 {
     // NVIDIA reports the true size; WMI's AdapterRAM is capped at 4 GB.
     if vendor == "nvidia" {
         if let Ok(output) = Command::new("nvidia-smi")
-            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
             if output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);
-                if let Some(first) = text.lines().next() {
-                    if let Ok(mb) = first.trim().parse::<u64>() {
-                        return mb;
-                    }
+                let entries: Vec<(String, u64)> = text
+                    .lines()
+                    .filter_map(|line| {
+                        let (name, mb) = line.split_once(',')?;
+                        Some((name.trim().to_string(), mb.trim().parse::<u64>().ok()?))
+                    })
+                    .collect();
+                let mb = pick_memory(gpu, &entries);
+                if mb > 0 {
+                    return mb;
                 }
             }
         }
     }
 
-    // Every adapter keeps its real memory size here as bytes.
+    // Every adapter keeps its real memory size here, next to its description,
+    // so the entry for the card we picked is used rather than the largest one
+    // (a laptop's second adapter or an eGPU would otherwise win).
     let script = r#"
-Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue |
-  ForEach-Object { $_.'HardwareInformation.qwMemorySize' } |
-  Sort-Object -Descending |
-  Select-Object -First 1
+Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -ErrorAction SilentlyContinue |
+  Where-Object { $_.'HardwareInformation.qwMemorySize' -gt 0 } |
+  ForEach-Object { '{0}|{1}' -f $_.'HardwareInformation.qwMemorySize', $_.DriverDesc }
 "#;
     if let Ok(output) = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -204,14 +211,54 @@ Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Video\*\0000' -Na
         .output()
     {
         let text = String::from_utf8_lossy(&output.stdout);
-        if let Ok(bytes) = text.trim().parse::<u64>() {
-            let mb = bytes / 1024 / 1024;
-            if mb > 0 {
-                return mb;
-            }
-        }
+        let entries: Vec<(String, u64)> = text
+            .lines()
+            .filter_map(|line| {
+                let (bytes, name) = line.split_once('|')?;
+                Some((
+                    name.trim().to_string(),
+                    bytes.trim().parse::<u64>().ok()? / 1024 / 1024,
+                ))
+            })
+            .collect();
+        return pick_memory(gpu, &entries);
     }
     0
+}
+
+/// The memory of the adapter we identified. Exact name matching is fragile
+/// (WMI says "Intel(R) UHD Graphics 630", the registry may say
+/// "Intel(R) UHD Graphics 630"), so a name contained in the other counts; with
+/// no match at all the largest adapter is the best guess and the old
+/// behaviour.
+fn pick_memory(gpu: &str, entries: &[(String, u64)]) -> u64 {
+    let wanted = gpu.trim().to_ascii_lowercase();
+    if !wanted.is_empty() {
+        if let Some((_, mb)) = entries.iter().find(|(name, _)| {
+            let name = name.to_ascii_lowercase();
+            name.contains(&wanted) || wanted.contains(name.trim())
+        }) {
+            return *mb;
+        }
+    }
+    entries.iter().map(|(_, mb)| *mb).max().unwrap_or(0)
+}
+
+/// Integrated adapters share system memory, so a profile cut for a dedicated
+/// card's VRAM does not describe them.
+fn is_integrated(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "uhd graphics",
+        "hd graphics",
+        "iris",
+        "vega",
+        "radeon(tm) graphics",
+        "radeon graphics",
+        "arc(tm) graphics",
+    ]
+    .iter()
+    .any(|marker| name.contains(marker))
 }
 
 pub fn recommend(hw: &HardwareInfo) -> Recommendation {
@@ -260,6 +307,9 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
     }
     if hw.vram_mb > 0 && hw.vram_mb < 6_000 {
         notes.push("This card is below the ~6 GB the title wants: expect stutter even on series-s, so run 1080p with texture detail already one level down.".to_string());
+    }
+    if is_integrated(&hw.gpu) {
+        notes.push("Integrated graphics detected: the title expects a dedicated card, so the VRAM tier above describes only a slice of shared system memory.".to_string());
     }
     if hw.vram_mb > 0 && hw.vram_mb <= 10_000 {
         notes.push("Cards up to about 10 GB should use series-s.cmd: series-x.cmd allocates bigger heaps and thrashes a small card.".to_string());
@@ -463,6 +513,49 @@ mod tests {
             .iter()
             .any(|note| note.contains("below the ~6 GB")));
         assert!(rec.headline.contains("below the ~6 GB"));
+    }
+
+    #[test]
+    fn the_memory_of_the_detected_adapter_is_used_not_another_one() {
+        let adapters = vec![
+            ("Intel(R) UHD Graphics 630".to_string(), 128),
+            ("NVIDIA GeForce RTX 4070".to_string(), 12_282),
+            ("AMD Radeon(TM) Graphics".to_string(), 512),
+        ];
+        assert_eq!(pick_memory("NVIDIA GeForce RTX 4070", &adapters), 12_282);
+        // WMI and the registry word the same adapter differently.
+        assert_eq!(pick_memory("Intel(R) UHD Graphics 630", &adapters), 128);
+        // Unknown name keeps the old "largest adapter" guess.
+        assert_eq!(pick_memory("Some Adapter", &adapters), 12_282);
+        assert_eq!(pick_memory("anything", &[]), 0);
+    }
+
+    #[test]
+    fn integrated_adapters_are_recognised_and_called_out() {
+        for integrated in [
+            "Intel(R) UHD Graphics 630",
+            "Intel(R) Iris(R) Xe Graphics",
+            "AMD Radeon(TM) Graphics",
+            "AMD Radeon Vega 8",
+            "Intel(R) Arc(TM) Graphics",
+        ] {
+            assert!(is_integrated(integrated), "{integrated} should be integrated");
+        }
+        for dedicated in [
+            "NVIDIA GeForce RTX 4070",
+            "AMD Radeon RX 6700 XT",
+            "Intel Arc A770",
+        ] {
+            assert!(!is_integrated(dedicated), "{dedicated} should be dedicated");
+        }
+
+        let mut machine = hw("intel", 128);
+        machine.gpu = "Intel(R) UHD Graphics 630".into();
+        let rec = recommend(&machine);
+        assert!(rec
+            .notes
+            .iter()
+            .any(|note| note.contains("Integrated graphics")));
     }
 
     #[test]
