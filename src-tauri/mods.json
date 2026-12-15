@@ -25,7 +25,7 @@
     "assetExclude": "victory,darner,sha256",
     "homepage": "https://github.com/ACDevkit/Kerosene",
     "note": "Ships its own bin/ and sdl3/. Close the runner before installing.",
-    "skip": ["install.bat", "update.bat", "INSTALL.txt", "CHANGELOG.md", "licenses"],
+    "skip": ["install.bat", "update.bat", "install.sh", "update.sh", "INSTALL.txt", "CHANGELOG.md", "licenses", "mods/Kerosene/updater"],
     "tags": ["mod menu", "trainer"]
   },
   {
@@ -37,7 +37,12 @@
     "assetInclude": "palmline,.zip",
     "assetExclude": "",
     "homepage": "https://github.com/Raxu14/palmline",
-    "note": "Unpacks a palmline/ folder into the runner folder.",
+    "note": "Installs palmline.dll and its palmline/ folder into mods/.",
+    "take": ["palmline/palmline.dll", "palmline/palmline/palmline_core.dll"],
+    "rename": {
+      "palmline/palmline.dll": "mods/palmline.dll",
+      "palmline/palmline/palmline_core.dll": "mods/palmline/palmline_core.dll"
+    },
     "skip": ["Install.cmd", "README.txt", "LICENSE", "NOTICE.md"],
     "tags": ["mod menu"]
   },
@@ -63,7 +68,9 @@
     "assetInclude": "mktrainerv,.zip",
     "assetExclude": "dll",
     "homepage": "https://github.com/mikakod/MKTrainerVI",
-    "note": "",
+    "note": "Installs mktrainervi.dll into the runner's mods folder.",
+    "take": ["mktrainervi.dll"],
+    "target": "mods",
     "skip": [
       "MKTrainer-Setup.cmd",
       "MKTrainer-Remove.cmd",
@@ -84,7 +91,7 @@
     "assetInclude": "karmacontrol",
     "assetExclude": "",
     "homepage": "https://github.com/fartcannon420/karma-control",
-    "note": "",
+    "note": "A VISE mod: needs VISE 0.4.0 with vise-luau.asi. A plain VODKA install does not load it.",
     "skip": ["README.md", "LICENSE", "CHANGELOG.md", "source"],
     "tags": ["gameplay"]
   },
@@ -114,7 +121,7 @@
     "assetExclude": "sha256",
     "homepage": "https://github.com/Rxdey/radio-subtitles-mod",
     "note": "",
-    "skip": [],
+    "skip": ["ViceHook-LICENSE.txt", "ViceHook-NOTICE.md", "radio-subtitles-LICENSE.txt", "radio-subtitles-README.md"],
     "tags": ["interface", "accessibility"]
   }
 ]
