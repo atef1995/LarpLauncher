@@ -526,35 +526,55 @@ export function useLauncher() {
     );
   }, [boot]);
 
-  // Is there a newer launcher? Plugin-based check with in-app install.
+  // Downloads a specific release and relaunches. The release is passed in so a
+  // notification captured before the state update still installs what it named.
+  const runInstall = useCallback(
+    async (update: Update | null) => {
+      if (!update) return;
+      setAppUpdateInstalling(true);
+      try {
+        await api.installAppUpdate(update);
+        // relaunch happens inside installAppUpdate; this line is unreachable
+      } catch (error) {
+        toast("error", errorText(error));
+        setAppUpdateInstalling(false);
+      }
+    },
+    [toast],
+  );
+
+  const installAppUpdate = useCallback(() => runInstall(appUpdate), [runInstall, appUpdate]);
+
+  // Is there a newer launcher? Plugin-based check with in-app install. A newer
+  // release is announced as a notification, so it is noticed even when the
+  // sidebar badge goes unread at launch.
   const checkAppUpdate = useCallback(
     async (silent = false) => {
       setAppUpdateChecking(true);
       try {
         const update = await api.checkAppUpdate();
         setAppUpdate(update);
-        if (!silent && !update) toast("success", "Launcher is up to date.");
-        if (!silent && update) toast("info", `Launcher update available: ${update.version}`);
+        if (update) {
+          sonner.info(`Launcher ${update.version} is available`, {
+            id: "app-update",
+            description: "Download and install it now — the launcher restarts when it finishes.",
+            duration: 15_000,
+            action: {
+              label: "Install update",
+              onClick: () => void runInstall(update),
+            },
+          });
+        } else if (!silent) {
+          toast("success", "Launcher is up to date.");
+        }
       } catch (error) {
         if (!silent) toast("error", errorText(error));
       } finally {
         setAppUpdateChecking(false);
       }
     },
-    [toast],
+    [runInstall, toast],
   );
-
-  const installAppUpdate = useCallback(async () => {
-    if (!appUpdate) return;
-    setAppUpdateInstalling(true);
-    try {
-      await api.installAppUpdate(appUpdate);
-      // relaunch happens inside installAppUpdate; this line is unreachable
-    } catch (error) {
-      toast("error", errorText(error));
-      setAppUpdateInstalling(false);
-    }
-  }, [appUpdate, toast]);
 
   // One automatic update check per session, when the user allows it.
   useEffect(() => {
