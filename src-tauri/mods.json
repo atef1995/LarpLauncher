@@ -123,5 +123,18 @@
     "note": "",
     "skip": ["ViceHook-LICENSE.txt", "ViceHook-NOTICE.md", "radio-subtitles-LICENSE.txt", "radio-subtitles-README.md"],
     "tags": ["interface", "accessibility"]
+  },
+  {
+    "id": "driving-overhaul",
+    "name": "Driving Overhaul",
+    "author": "atef1995",
+    "summary": "Smarter automatic shifts, configurable traction and stability assists, and a hideable driving HUD.",
+    "repo": "atef1995/gta6-driving-overhaul",
+    "assetInclude": "drivingoverhaul,.zip",
+    "assetExclude": "sha256",
+    "homepage": "https://github.com/atef1995/gta6-driving-overhaul",
+    "note": "Close the runner before installing. Press F11 for settings; Insert reloads plugins.",
+    "skip": ["README.md", "LICENSE"],
+    "tags": ["gameplay", "driving", "interface"]
   }
 ]
