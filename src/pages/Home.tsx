@@ -163,8 +163,16 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
                   {hardware?.hardware.vramMb
                     ? ` · ${(hardware.hardware.vramMb / 1024).toFixed(0)} GB VRAM`
                     : ""}
-                  . Also writes the layer's texture, upscaler and NVIDIA CVV settings.
+                  . Also writes the layer's texture, upscaler, frame-generation and NVIDIA CVV
+                  settings.
                 </p>
+                {rec.settings.some((item) => item.key === "console") && (
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Series {boot?.config.consoleMode === "s" ? "S" : "X"} is written to options.ini
+                    for runners whose Play is an .exe (larp-more-better); .cmd runners get it on
+                    their command line.
+                  </p>
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Button variant="secondary" size="sm" onClick={() => onNavigate("settings")}>
