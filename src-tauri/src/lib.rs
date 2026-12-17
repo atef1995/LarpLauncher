@@ -84,6 +84,7 @@ pub fn run() {
             runner_settings::write_runner_settings,
             frame_gen::frame_gen_status,
             frame_gen::enable_frame_generation,
+            frame_gen::install_frame_gen_files,
             frame_gen::disable_frame_generation,
             commands::clear_cache,
             commands::disk_info,

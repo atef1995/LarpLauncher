@@ -82,6 +82,8 @@ export const api = {
 
   frameGenStatus: (id: string) => invoke<FrameGenStatus>("frame_gen_status", { id }),
   enableFrameGen: (id: string) => invoke<FrameGenStatus>("enable_frame_generation", { id }),
+  installFrameGenFiles: (id: string) =>
+    invoke<FrameGenStatus>("install_frame_gen_files", { id }),
   disableFrameGen: (id: string) => invoke<FrameGenStatus>("disable_frame_generation", { id }),
 
   clearCache: (id: string) => invoke<number>("clear_cache", { id }),

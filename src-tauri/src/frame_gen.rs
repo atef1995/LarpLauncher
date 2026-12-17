@@ -33,6 +33,121 @@ pub struct FrameGenStatus {
     pub revert_script: Option<String>,
     pub can_enable: bool,
     pub can_revert: bool,
+    /// The DLSS / Streamline files frame generation reads are all present.
+    pub dlss_files: bool,
+    /// What is missing, as `dlss\nvngx_dlssg.dll` style paths.
+    pub missing_files: Vec<String>,
+    /// Another installed runner carries every missing file, so they can be copied.
+    pub can_install_files: bool,
+    /// Where those files would come from, as a runner id (e.g. "larp-nvidia").
+    pub files_source: String,
+}
+
+/// The files DLSS frame generation reads, split into the folder they belong to.
+/// LarpCity and larp-more-better keep them under `bin\`, VODKA at the root.
+const FRAME_GEN_FILES: [(&str, &str); 7] = [
+    ("dlss", "nvngx_dlss.dll"),
+    ("dlss", "nvngx_dlssg.dll"),
+    ("streamline", "sl.interposer.dll"),
+    ("streamline", "sl.common.dll"),
+    ("streamline", "sl.dlss_g.dll"),
+    ("streamline", "sl.reflex.dll"),
+    ("streamline", "nvngx_dlssg.dll"),
+];
+
+fn folders(install: &Path, category: &str) -> Vec<PathBuf> {
+    match category {
+        "dlss" => vec![install.join("bin").join("dlss"), install.join("dlss")],
+        _ => vec![install.join("bin").join("streamline"), install.join("streamline")],
+    }
+}
+
+/// A folder to put `category/name` into: the one the package already uses, or a
+/// new `bin\` folder when it has neither.
+fn destination(install: &Path, category: &str) -> PathBuf {
+    folders(install, category)
+        .into_iter()
+        .find(|path| path.is_dir())
+        .unwrap_or_else(|| {
+            let bin = install.join("bin");
+            if bin.is_dir() {
+                bin.join(category)
+            } else {
+                install.join(category)
+            }
+        })
+}
+
+fn missing_frame_gen_files(install: &Path) -> Vec<String> {
+    FRAME_GEN_FILES
+        .iter()
+        .filter(|(category, name)| {
+            !folders(install, category)
+                .iter()
+                .any(|folder| folder.join(name).is_file())
+        })
+        .map(|(category, name)| format!("{category}\\{name}"))
+        .collect()
+}
+
+/// The folder a runner is installed in, whether or not this launcher wrote the
+/// record itself (an adopted or seeded folder still carries its own files).
+fn install_folder(state: &AppState, id: &str) -> Option<PathBuf> {
+    let record = state.record(id);
+    if !record.install_dir.trim().is_empty() {
+        let dir = crate::util::clean_windows_path(Path::new(record.install_dir.trim()));
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    let dir = state.install_dir(id);
+    let entry = catalog::profiles()
+        .into_iter()
+        .find(|profile| profile.id == id)
+        .map(|profile| profile.launch.exe)
+        .unwrap_or_default();
+    if !entry.is_empty() && dir.join(&entry).is_file() {
+        return Some(dir);
+    }
+    if dir.join("series-x.cmd").is_file() || dir.join("series-s.cmd").is_file() {
+        return Some(dir);
+    }
+    None
+}
+
+/// First installed runner (other than `id`) holding a file with this name.
+fn file_from(state: &AppState, id: &str, name: &str) -> Option<(String, PathBuf)> {
+    for other in crate::shared::FAMILY {
+        if other == id {
+            continue;
+        }
+        let Some(install) = install_folder(state, other) else {
+            continue;
+        };
+        for category in ["dlss", "streamline"] {
+            for folder in folders(&install, category) {
+                let candidate = folder.join(name);
+                if candidate.is_file() {
+                    return Some((other.to_string(), candidate));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn files_source(state: &AppState, id: &str, missing: &[String]) -> Option<String> {
+    let mut source: Option<String> = None;
+    for relative in missing {
+        let name = relative.rsplit('\\').next().unwrap_or(relative);
+        let (from, _) = file_from(state, id, name)?;
+        if source.as_ref().is_some_and(|found| *found != from) {
+            // Two sources are fine too; report the first one only.
+            continue;
+        }
+        source = Some(from);
+    }
+    source
 }
 
 fn profile(id: &str) -> Result<(), String> {
@@ -135,6 +250,12 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
         .find(|path| path.is_file());
 
     let enabled = streamline && unlocker && launcher_hooks;
+    let missing = missing_frame_gen_files(&install);
+    let files_source = if missing.is_empty() {
+        None
+    } else {
+        files_source(state, id, &missing)
+    };
     FrameGenStatus {
         eligible: unlocked_tier,
         enabled,
@@ -151,6 +272,10 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
             .map(|path| path.to_string_lossy().to_string()),
         can_enable: !enabled && script.is_some(),
         can_revert: enabled || revert_script.is_some(),
+        dlss_files: missing.is_empty(),
+        can_install_files: !missing.is_empty() && files_source.is_some(),
+        files_source: files_source.unwrap_or_default(),
+        missing_files: missing,
     }
 }
 
@@ -158,6 +283,76 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
 pub fn frame_gen_status(state: State<'_, AppState>, id: String) -> Result<FrameGenStatus, String> {
     profile(&id)?;
     Ok(collect(&state, &id))
+}
+
+/// Copies the DLSS frame-generation DLLs the install is missing from another
+/// installed runner that ships them (LarpCity and larp-more-better do). Nothing
+/// is downloaded: the files are NVIDIA redistributables that already sit on disk.
+#[tauri::command]
+pub fn install_frame_gen_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<FrameGenStatus, String> {
+    profile(&id)?;
+    if state.pid_of(&id).is_some() {
+        return Err("Stop the runner before changing its files.".to_string());
+    }
+    if state.is_busy(&id) {
+        return Err("An install is still running.".to_string());
+    }
+    let install = state.install_dir(&id);
+    let missing = missing_frame_gen_files(&install);
+    if missing.is_empty() {
+        return Ok(collect(&state, &id));
+    }
+    state.emit_log(
+        &app,
+        &id,
+        &format!("Frame generation files missing: {}", missing.join(", ")),
+        "launcher",
+    );
+
+    let mut failed: Vec<String> = Vec::new();
+    for relative in &missing {
+        let name = relative.rsplit('\\').next().unwrap_or(relative).to_string();
+        let Some((_, from)) = file_from(&state, &id, &name) else {
+            failed.push(relative.clone());
+            continue;
+        };
+        let category = if relative.starts_with("dlss") { "dlss" } else { "streamline" };
+        let dir = destination(&install, category);
+        fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        fs::copy(&from, dir.join(&name)).map_err(|e| format!("copy {name}: {e}"))?;
+        state.emit_log(
+            &app,
+            &id,
+            &format!("Copied {name} from {}", from.display()),
+            "launcher",
+        );
+    }
+
+    if !failed.is_empty() {
+        let message = format!(
+            "No installed runner carries {}. Install or update LarpCity or larp-more-better (both ship the files), then try again.",
+            failed.join(", ")
+        );
+        state.launcher_log(&format!("frame gen files incomplete id={id} missing={failed:?}"));
+        return Err(message);
+    }
+
+    let after = collect(&state, &id);
+    state.emit_log(
+        &app,
+        &id,
+        "Frame generation files are in place. Enable still installs the MFG unlocker and the launcher hooks.",
+        "launcher",
+    );
+    state.launcher_log(&format!(
+        "frame gen files installed id={id} ready={} source={}",
+        after.dlss_files, after.files_source
+    ));
+    Ok(after)
 }
 
 fn run_powershell(
@@ -342,6 +537,48 @@ pub fn disable_frame_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ll-fg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn lists_what_frame_generation_is_missing() {
+        let install = temp("missing");
+        // A package like VODKA keeps the files at the root; none are there yet.
+        let missing = missing_frame_gen_files(&install);
+        assert_eq!(missing.len(), 7);
+        assert!(missing.contains(&"dlss\\nvngx_dlssg.dll".to_string()));
+
+        std::fs::create_dir_all(install.join("bin").join("dlss")).unwrap();
+        std::fs::write(install.join("bin").join("dlss").join("nvngx_dlss.dll"), b"x").unwrap();
+        std::fs::write(install.join("bin").join("dlss").join("nvngx_dlssg.dll"), b"x").unwrap();
+        std::fs::create_dir_all(install.join("streamline")).unwrap();
+        for name in ["sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "nvngx_dlssg.dll"] {
+            std::fs::write(install.join("streamline").join(name), b"x").unwrap();
+        }
+        assert!(missing_frame_gen_files(&install).is_empty());
+
+        let _ = std::fs::remove_dir_all(&install);
+    }
+
+    #[test]
+    fn files_land_in_the_folder_the_package_already_uses() {
+        let install = temp("destination");
+        // No folders yet: a flat package gets them at its root.
+        assert_eq!(destination(&install, "dlss"), install.join("dlss"));
+
+        std::fs::create_dir_all(install.join("bin")).unwrap();
+        assert_eq!(destination(&install, "streamline"), install.join("bin").join("streamline"));
+
+        std::fs::create_dir_all(install.join("dlss")).unwrap();
+        assert_eq!(destination(&install, "dlss"), install.join("dlss"));
+
+        let _ = std::fs::remove_dir_all(&install);
+    }
 
     #[test]
     fn hooks_detection_ignores_commented_lines() {

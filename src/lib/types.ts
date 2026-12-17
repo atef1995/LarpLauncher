@@ -227,6 +227,14 @@ export type FrameGenStatus = {
   revertScript: string | null;
   canEnable: boolean;
   canRevert: boolean;
+  /** The DLSS / Streamline files frame generation reads are all present. */
+  dlssFiles: boolean;
+  /** Missing files, as `dlss\nvngx_dlssg.dll` style paths. */
+  missingFiles: string[];
+  /** Another installed runner carries every missing file. */
+  canInstallFiles: boolean;
+  /** Runner id the missing files would be copied from. */
+  filesSource: string;
 };
 
 export type ForeignInstall = {
