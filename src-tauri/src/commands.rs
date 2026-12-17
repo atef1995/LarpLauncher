@@ -624,6 +624,41 @@ pub struct AppliedRecommendation {
     pub skipped: Vec<String>,
 }
 
+/// Which ini a recommendation key belongs in for this install: `options.ini`
+/// when it already carries the key, else the title's `settings.ini` when it
+/// does. Keys a runner does not expose return None and are reported as skipped.
+/// `create` lets a key be added to options.ini — only for a value the fork
+/// itself reads from there (`console`).
+fn setting_target(
+    key: &str,
+    options: Option<&Path>,
+    settings: Option<&Path>,
+    create: bool,
+) -> Option<PathBuf> {
+    let carries = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map(|text| {
+                text.lines().any(|line| {
+                    let line = line.trim();
+                    !line.starts_with(';')
+                        && !line.starts_with('#')
+                        && line
+                            .split_once('=')
+                            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+                })
+            })
+            .unwrap_or(false)
+    };
+    if let Some(path) = options {
+        if carries(path) || (create && key.eq_ignore_ascii_case("console")) {
+            return Some(path.to_path_buf());
+        }
+    }
+    settings
+        .filter(|path| carries(path))
+        .map(|path| path.to_path_buf())
+}
+
 fn write_recommendation(
     options: Option<&Path>,
     settings: Option<&Path>,
@@ -631,24 +666,15 @@ fn write_recommendation(
 ) -> Result<AppliedRecommendation, String> {
     let mut applied = AppliedRecommendation::default();
     for setting in &rec.settings {
-        let path = match setting.file.as_str() {
-            "options.ini" => options,
-            _ => settings,
-        };
-        let Some(path) = path else {
+        let Some(path) = setting_target(&setting.key, options, settings, setting.key == "console")
+        else {
             applied.skipped.push(format!(
-                "{} = {} ({})",
-                setting.key,
-                setting.value,
-                if setting.file == "options.ini" {
-                    "this runner has no options.ini"
-                } else {
-                    "settings.ini is not created yet"
-                }
+                "{} = {} (this runner has no {} setting)",
+                setting.key, setting.value, setting.key
             ));
             continue;
         };
-        if write_ini_value(path, &setting.key, &setting.value)? {
+        if write_ini_value(&path, &setting.key, &setting.value)? {
             applied
                 .changes
                 .push(format!("{} = {}", setting.key, setting.value));
@@ -657,9 +683,9 @@ fn write_recommendation(
     Ok(applied)
 }
 
-/// Applies every value the hardware recommendation names: options.ini
-/// (frame_rate, stream_budget) and the title's settings.ini
-/// (texture_detail, upscaler, nvapi_cvv, keep_graphics_pipelines).
+/// Applies every value the hardware recommendation names: keys land in
+/// options.ini when the runner keeps them there, else in the title's
+/// settings.ini, and anything the package does not expose is reported.
 #[tauri::command]
 pub async fn apply_recommendation(
     app: AppHandle,
@@ -954,6 +980,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_key_is_written_where_the_runner_keeps_it() {
+        let root = std::env::temp_dir().join(format!("ll-placement-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data").join("7952987A")).unwrap();
+        let options = root.join("options.ini");
+        let settings = root.join("data").join("7952987A").join("settings.ini");
+        // LarpCity/lmb layout: frame_rate in options.ini, upscaler in settings.ini.
+        std::fs::write(&options, "frame_rate = menu\r\nstream_budget = default\r\n").unwrap();
+        // VODKA's settings.ini carries frame_rate as well.
+        std::fs::write(
+            &settings,
+            "frame_rate = 30\r\nupscaler = default\r\nframe_generator = default\r\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            setting_target("frame_rate", Some(&options), Some(&settings), false),
+            Some(options.clone())
+        );
+        assert_eq!(
+            setting_target("upscaler", Some(&options), Some(&settings), false),
+            Some(settings.clone())
+        );
+        // VODKA layout: no options.ini, frame_rate lives in settings.ini.
+        assert_eq!(
+            setting_target("frame_rate", None, Some(&settings), false),
+            Some(settings.clone())
+        );
+        // A key no file carries is skipped, not written into a guessed file.
+        assert_eq!(
+            setting_target("stream_budget", None, Some(&settings), false),
+            None
+        );
+        // `console` is created on request (only profiles that read it pass create=true).
+        assert_eq!(
+            setting_target("console", Some(&options), Some(&settings), true),
+            Some(options.clone())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn adopted_installs_report_updates_in_place() {
         // An adopted folder is the runner the launcher starts, so it hears about
         // updates; the overlay keeps its warm shader cache.
@@ -1010,7 +1079,7 @@ mod tests {
         assert!(applied
             .skipped
             .iter()
-            .any(|entry| entry.contains("stream_budget") && entry.contains("no options.ini")));
+            .any(|entry| entry.contains("stream_budget") && entry.contains("no stream_budget")));
         assert!(applied
             .skipped
             .iter()
