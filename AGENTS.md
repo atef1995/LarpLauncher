@@ -98,8 +98,10 @@ and never point them at `%LOCALAPPDATA%` or real game folders.
 `npm run release <version>` cuts a release: it bumps the version in the three files and both
 lockfiles, runs `cargo test --locked` + the UI build, commits only version files, tags
 `v<version>`, pushes, then waits for `release.yml` and checks the release left draft with the
-installer, its `.sig` and `latest.json`. `--dry-run`, `--no-push`, `--e2e` and
-`--local-install` are in `scripts/release.mjs`.
+installer, its `.sig` and `latest.json`. Patch notes are a section in `CHANGELOG.md`; the script
+writes one from the commits since the previous tag when it is missing and publishes it as the
+release body. `--dry-run`, `--no-push`, `--e2e` and `--local-install` are in
+`scripts/release.mjs`.
 
 Push a `v*` tag by hand (or run the workflow manually) and `.github/workflows/release.yml` builds the
 NSIS installer and opens a draft release. CI on `main`/`master` runs `npm ci`,

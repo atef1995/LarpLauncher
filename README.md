@@ -457,6 +457,13 @@ nothing to pull, the version is greater than the current one and the tag does no
 waits for `release.yml` on the tag and checks the release left draft with the installer, its
 `.sig` and `latest.json` (the file the in-app updater reads).
 
+Patch notes come from `CHANGELOG.md`. The script requires a `## [<version>]` section there; if
+it is missing it writes one from the commit subjects since the previous tag, so a release never
+ships with a placeholder body. The section goes into the release commit, the annotated tag
+message, and — once the workflow publishes — the GitHub release body itself via
+`gh release edit`, which the script then reads back to confirm. Write that section by hand
+when a release deserves prose; the generator is the floor, not the ceiling.
+
 Under the hood `.github/workflows/release.yml` builds the Windows NSIS installer on the `v*`
 tag and publishes the release; Actions → *release* → **Run workflow** builds the same
 installer without creating a release. Neither the installer nor the updates are code-signed,
