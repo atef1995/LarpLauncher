@@ -6,6 +6,8 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-17
+
 ### Added
 - The GitHub API budget is no longer a dead end: an optional token in Settings → Advanced
   (no scopes needed for public repositories) raises it from 60 to 5 000 requests an hour, and
