@@ -66,6 +66,8 @@ pub struct UpdateInfo {
     pub latest_tag: Option<String>,
     pub has_update: bool,
     pub error: Option<String>,
+    /// The release's own "shader cache impact" note ("" when it has none).
+    pub cache_note: String,
 }
 
 fn kind_name(kind: &Kind) -> &'static str {
@@ -491,11 +493,11 @@ pub async fn uninstall_runner(
     Ok(())
 }
 
-/// Only an installed, launcher-managed runner can be out of date. An adopted
-/// folder belongs to another launcher, which is the one that updates it (the
-/// card already hides its Update button), so it must not inflate the badge.
-fn update_available(latest: &str, installed: &str, adopted: bool) -> bool {
-    !adopted && !installed.is_empty() && install::is_newer(latest, installed)
+/// An adopted folder is updated too: it is the runner the launcher starts, and
+/// an in-place overlay keeps the user's warm shader cache — the alternative
+/// (a fresh managed install) makes them recompile everything.
+fn update_available(latest: &str, installed: &str) -> bool {
+    !installed.is_empty() && install::is_newer(latest, installed)
 }
 
 #[tauri::command]
@@ -505,23 +507,26 @@ pub async fn check_updates(state: State<'_, AppState>) -> Result<Vec<UpdateInfo>
         let record = state.record(&p.id);
         let installed = on_disk_tag(&state, &p.id, &record);
         match install::latest_tag(&state.client, &p).await {
-            Ok(Some(tag)) => out.push(UpdateInfo {
-                has_update: update_available(&tag, &installed, record.source == "adopted"),
+            Ok(Some((tag, cache_note))) => out.push(UpdateInfo {
+                has_update: update_available(&tag, &installed),
                 id: p.id,
                 latest_tag: Some(tag),
                 error: None,
+                cache_note,
             }),
             Ok(None) => out.push(UpdateInfo {
                 id: p.id,
                 latest_tag: None,
                 has_update: false,
                 error: None,
+                cache_note: String::new(),
             }),
             Err(e) => out.push(UpdateInfo {
                 id: p.id,
                 latest_tag: None,
                 has_update: false,
                 error: Some(e),
+                cache_note: String::new(),
             }),
         }
     }
@@ -949,11 +954,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn adopted_installs_do_not_report_updates() {
-        // The launcher that owns an adopted folder is the one that updates it.
-        assert!(!update_available("v1.4.0", "v1.3.0", true));
-        assert!(update_available("v1.4.0", "v1.3.0", false));
-        assert!(!update_available("v1.4.0", "", false));
+    fn adopted_installs_report_updates_in_place() {
+        // An adopted folder is the runner the launcher starts, so it hears about
+        // updates; the overlay keeps its warm shader cache.
+        assert!(update_available("v1.4.0", "v1.3.0"));
+        assert!(!update_available("v1.4.0", ""));
+        assert!(!update_available("v1.3.0", "v1.3.0"));
     }
 
     #[test]
@@ -962,9 +968,9 @@ mod tests {
         // still says v0.6.3; the newest release is that same 0.7.2.
         let tag = pick_tag("v0.6.3", Some("v0.7.2".to_string()));
         assert_eq!(tag, "v0.7.2");
-        assert!(!update_available("v0.7.2", &tag, false));
+        assert!(!update_available("v0.7.2", &tag));
         // The same folder still hears about a genuinely newer release.
-        assert!(update_available("v0.7.3", &tag, false));
+        assert!(update_available("v0.7.3", &tag));
         // A stale marker left in the folder must not downgrade the record.
         assert_eq!(pick_tag("v0.7.2", Some("v0.6.3".to_string())), "v0.7.2");
         assert_eq!(pick_tag("v0.7.2", None), "v0.7.2");

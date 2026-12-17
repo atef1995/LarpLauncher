@@ -31,9 +31,46 @@ pub struct GhRelease {
     draft: bool,
     #[serde(default)]
     assets: Vec<GhAsset>,
+    /// Release notes. LarpCity documents what an update does to the shader
+    /// cache there ("Shader cache impact"), which decides whether the first
+    /// start after an update recompiles everything.
+    #[serde(default)]
+    body: String,
 }
 
-pub async fn fetch_releases(client: &reqwest::Client, repo: &str) -> Result<Vec<GhRelease>, String> {
+/// Turns a mirror repository URL into its Gitea/Forgejo release API endpoint.
+/// larpcity hosts its releases on `https://git.larpcity.xyz/larpcity/larp` now,
+/// and the GitHub mirror of it answers the same shape.
+fn mirror_releases_url(base: &str) -> Result<String, String> {
+    let base = base.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = base.split_once("://") else {
+        return Err(format!("{base} is not a URL."));
+    };
+    let Some((host, path)) = rest.split_once('/') else {
+        return Err(format!("{base} is not a repository URL (host/owner/repo)."));
+    };
+    Ok(format!(
+        "{scheme}://{host}/api/v1/repos/{path}/releases?limit=20"
+    ))
+}
+
+async fn fetch_mirror(client: &reqwest::Client, base: &str) -> Result<Vec<GhRelease>, String> {
+    let url = mirror_releases_url(base)?;
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("could not reach {base}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("{base} returned HTTP {}.", resp.status()));
+    }
+    resp.json::<Vec<GhRelease>>()
+        .await
+        .map_err(|e| format!("could not read the release list from {base}: {e}"))
+}
+
+pub async fn fetch_github(client: &reqwest::Client, repo: &str) -> Result<Vec<GhRelease>, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
     let resp = client
         .get(url)
@@ -84,7 +121,7 @@ pub async fn resolve_asset(
     include: &str,
     exclude: &str,
 ) -> Result<(String, GhAsset), String> {
-    let releases = fetch_releases(client, repo).await?;
+    let releases = fetch_github(client, repo).await?;
     find_asset(&releases, include, exclude).ok_or_else(|| {
         format!(
             "None of the releases of {repo} contains a file matching \"{include}\". The project may have renamed its assets."
@@ -92,22 +129,89 @@ pub async fn resolve_asset(
     })
 }
 
-/// The newest tag that actually carries an asset this runner can install.
+/// Release list for a runner: GitHub first, then the runner's mirror when
+/// GitHub refuses the repository (a DMCA block answers HTTP 451) or it is gone.
+pub async fn fetch_releases(
+    client: &reqwest::Client,
+    p: &RunnerProfile,
+) -> Result<Vec<GhRelease>, String> {
+    match fetch_github(client, &p.repo).await {
+        Ok(releases) => Ok(releases),
+        Err(github) if p.mirror.trim().is_empty() => Err(github),
+        Err(github) => fetch_mirror(client, &p.mirror)
+            .await
+            .map_err(|mirror| format!("{github} The mirror {} failed too: {mirror}", p.mirror)),
+    }
+}
+
+/// The release's own note about the shader cache, so the launcher can warn that
+/// the first start after an update recompiles shaders. Falls back to any bullet
+/// that mentions shaders being compiled or translated again.
+pub fn cache_note(body: &str) -> String {
+    let mut out = String::new();
+    let mut in_section = false;
+    for line in body.lines() {
+        let trimmed = line.trim().trim_start_matches('>').trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("shader cache impact") {
+            in_section = true;
+            out.clear();
+            continue;
+        }
+        if in_section {
+            if trimmed.starts_with("###") || (trimmed.starts_with("## ") && !out.is_empty()) {
+                break;
+            }
+            if !trimmed.is_empty() {
+                out.push_str(trimmed.trim_start_matches(['-', '*', '>']).trim());
+                out.push(' ');
+            }
+            if out.len() > 320 {
+                break;
+            }
+        }
+    }
+    if out.trim().is_empty() {
+        for line in body.lines() {
+            let trimmed = line.trim().trim_start_matches(['-', '*']).trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.contains("shader") && (lower.contains("again") || lower.contains("recompil"))
+            {
+                out = trimmed.to_string();
+                break;
+            }
+        }
+    }
+    let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(320).collect()
+}
+
+/// The newest tag that actually carries an asset this runner can install, with
+/// that release's own shader-cache note (empty when it says nothing about it).
 pub async fn latest_tag(
     client: &reqwest::Client,
     p: &RunnerProfile,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, String)>, String> {
     if p.repo.is_empty() {
         return Ok(None);
     }
-    let releases = fetch_releases(client, &p.repo).await?;
-    if p.kind == Kind::Source {
-        return Ok(releases
+    let releases = fetch_releases(client, p).await?;
+    let tag = if p.kind == Kind::Source {
+        releases
             .iter()
             .find(|r| !r.draft && !r.prerelease)
-            .map(|r| r.tag_name.clone()));
-    }
-    Ok(find_asset(&releases, &p.asset_include, &p.asset_exclude).map(|(tag, _)| tag))
+            .map(|r| r.tag_name.clone())
+    } else {
+        find_asset(&releases, &p.asset_include, &p.asset_exclude).map(|(tag, _)| tag)
+    };
+    Ok(tag.map(|tag| {
+        let note = releases
+            .iter()
+            .find(|r| r.tag_name == tag)
+            .map(|r| cache_note(&r.body))
+            .unwrap_or_default();
+        (tag, note)
+    }))
 }
 
 pub fn is_newer(latest: &str, installed: &str) -> bool {
@@ -130,6 +234,9 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
 pub fn disk_version(dir: &Path) -> Option<String> {
     for file in ["BUILD.txt", "build.txt", "VERSION.txt"] {
         if let Ok(text) = std::fs::read_to_string(dir.join(file)) {
+            if let Some(version) = version_line(&text) {
+                return Some(version);
+            }
             if let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) {
                 return Some(line.chars().take(80).collect());
             }
@@ -151,6 +258,26 @@ pub fn disk_version(dir: &Path) -> Option<String> {
             if looks_like_version {
                 return Some(format!("v{token}"));
             }
+        }
+    }
+    None
+}
+
+/// A `version=…` / `Version: …` line names the build precisely, while a
+/// marker's first line is often prose (`larp-more-better v0.6.3 for Windows
+/// x64`), whose trailing numbers would read as a newer build for ever.
+fn version_line(text: &str) -> Option<String> {
+    for line in text.lines().take(40) {
+        let Some((key, value)) = line.split_once(['=', ':']) else { continue };
+        if !key.trim().eq_ignore_ascii_case("version") {
+            continue;
+        }
+        let value = value.trim().trim_matches('"');
+        let number = value.trim_start_matches(['v', 'V']);
+        let looks_like_version = number.starts_with(|c: char| c.is_ascii_digit())
+            && number.chars().all(|c| c.is_ascii_digit() || c == '.');
+        if looks_like_version {
+            return Some(format!("v{number}"));
         }
     }
     None
@@ -193,7 +320,7 @@ async fn install_release(
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     st.emit_log(app, &p.id, "Looking up the newest release…", "launcher");
-    let releases = fetch_releases(&st.client, &p.repo).await?;
+    let releases = fetch_releases(&st.client, p).await?;
     if releases.is_empty() {
         return Err(format!("{} has no published releases yet.", p.repo));
     }
@@ -247,6 +374,32 @@ async fn install_release(
 
     if overlay {
         st.announce(app, &p.id, "updating");
+        // An adopted folder belongs to another launcher (or a community repack):
+        // snapshot it before an in-place overlay replaces files in it.
+        if record.source == "adopted" {
+            let dest = st
+                .data_root()
+                .join("backups")
+                .join(format!(
+                    "adopted-update-{}-{}",
+                    p.id,
+                    chrono::Local::now().format("%Y%m%d-%H%M%S")
+                ));
+            match crate::shared::copy_all(&install, &dest) {
+                Ok(()) => st.emit_log(
+                    app,
+                    &p.id,
+                    &format!("Snapshot of the adopted folder taken at {}", dest.display()),
+                    "launcher",
+                ),
+                Err(e) => st.emit_log(
+                    app,
+                    &p.id,
+                    &format!("warning: could not snapshot the adopted folder: {e}"),
+                    "launcher",
+                ),
+            }
+        }
         st.emit_log(app, &p.id, "Applying the overlay update (saves and cache are kept)…", "launcher");
         let temp = install
             .parent()
@@ -713,7 +866,7 @@ async fn capture(argv: &[String], cwd: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_version, find_asset, is_newer, stage_and_swap, GhAsset, GhRelease};
+    use super::{disk_version, find_asset, is_newer, mirror_releases_url, stage_and_swap, GhAsset, GhRelease};
     use crate::catalog;
     use std::path::PathBuf;
 
@@ -778,6 +931,7 @@ mod tests {
             tag_name: tag.to_string(),
             prerelease,
             draft: false,
+            body: String::new(),
             assets: assets
                 .iter()
                 .map(|name| GhAsset {
@@ -803,6 +957,37 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_shader_cache_note_from_the_release_notes() {
+        use super::cache_note;
+        let body = "## LarpCity v1.3.1\n\n### Shader cache impact\n- **Coming from `v1.3.1-rc.4`: NONE.** Nothing is translated again.\n- **Coming from `v1.3.0` or older: FULL, once.** The translator fixes mean every shader is translated again.\n\n### What's new\n- other things\n";
+        let note = cache_note(body);
+        assert!(note.contains("rc.4"), "{note}");
+        assert!(note.contains("FULL, once"), "{note}");
+        assert!(!note.contains("other things"), "{note}");
+
+        // No section: fall back to the bullet that says shaders rebuild.
+        assert!(cache_note("- The first start is slow, once: every shader is translated again.")
+            .contains("translated again"));
+        assert_eq!(cache_note("Nothing about caches here."), "");
+    }
+
+    #[test]
+    fn mirror_url_points_at_the_gitea_release_api() {
+        assert_eq!(
+            mirror_releases_url("https://git.larpcity.xyz/larpcity/larp").unwrap(),
+            "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases?limit=20"
+        );
+        // A trailing slash, or a mirror of the mirror, builds the same endpoint.
+        assert_eq!(
+            mirror_releases_url("https://git.gtahub.st/github/git.larpcity.xyz--larpcity--larp/")
+                .unwrap(),
+            "https://git.gtahub.st/api/v1/repos/github/git.larpcity.xyz--larpcity--larp/releases?limit=20"
+        );
+        assert!(mirror_releases_url("git.larpcity.xyz/larpcity/larp").is_err());
+        assert!(mirror_releases_url("https://git.larpcity.xyz").is_err());
+    }
+
+    #[test]
     fn compares_semantic_tags() {
         assert!(is_newer("v1.3.0", "v1.2.9"));
         assert!(is_newer("amd-4.6.1", "amd-4.5.9"));
@@ -816,6 +1001,19 @@ mod tests {
         let build = temp("build");
         std::fs::write(build.join("BUILD.txt"), b"\nLarpCity v1.3.0 - Windows NVIDIA\n").unwrap();
         assert_eq!(disk_version(&build), Some("LarpCity v1.3.0 - Windows NVIDIA".to_string()));
+
+        // A prose first line with a trailing number would compare as newer for
+        // ever, so an explicit version= line wins over it.
+        let more = temp("build-more-better");
+        std::fs::write(
+            more.join("BUILD.txt"),
+            b"larp-more-better v0.6.3 for Windows x64\nversion=v0.6.3\ncpu_variants=x86-64-v3,znver5\n",
+        )
+        .unwrap();
+        assert_eq!(disk_version(&more), Some("v0.6.3".to_string()));
+        // Reading the tag precisely keeps an update offer from looking newer
+        // for ever the way the prose line did.
+        assert!(!is_newer("v0.6.3", "v0.6.3"));
 
         // VODKA's own launcher refreshes CHANGELOG.md but writes no BUILD.txt.
         let changelog = temp("changelog");

@@ -42,6 +42,7 @@ export const api = {
 
   sharedSaves: () => invoke<SharedStatus>("shared_saves"),
   enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),
+  refreshSaveCopy: (id: string) => invoke<SharedStatus>("refresh_save_copy", { id }),
 
   cancelInstall: (id: string) => invoke<void>("cancel_install", { id }),
 

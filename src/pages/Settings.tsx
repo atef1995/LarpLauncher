@@ -52,6 +52,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [driverCache, setDriverCache] = useState<DriverCache | null>(null);
   const [movingCache, setMovingCache] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [copying, setCopying] = useState<string | null>(null);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -109,6 +110,25 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     } finally {
       setSharing(false);
       await launcher.refresh();
+    }
+  };
+
+  const copySavesInto = async (id: string) => {
+    setCopying(id);
+    try {
+      const report = await api.refreshSaveCopy(id);
+      setShared(report);
+      const name = boot?.runners.find((runner) => runner.id === id)?.name ?? id;
+      launcher.toast(
+        "success",
+        report.backup
+          ? `Copied the saves into ${name}. Its previous store is at ${report.backup}`
+          : `Copied the saves into ${name}.`,
+      );
+    } catch (error) {
+      launcher.toast("error", errorText(error));
+    } finally {
+      setCopying(null);
     }
   };
 
@@ -662,8 +682,8 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               <div>
                 <h2 className="text-[15px] font-semibold">Shared saves &amp; shader cache</h2>
                 <p className="text-xs text-muted-foreground">
-                  VODKA is a larp fork, so both runners read the same 7952987A saves and
-                  pipeline cache — only the folders differ.
+                  Every installed fork can read one 7952987A save store: one runner's folder owns
+                  it and the rest link to it. No LarpCity install required.
                 </p>
               </div>
               {shared?.linked && (
@@ -680,15 +700,14 @@ export function Settings({ launcher }: { launcher: Launcher }) {
               ) : shared.linked ? (
                 <>
                   <p className="text-muted-foreground">
-                    Both runners — and VODKA's own launcher through{" "}
-                    <span className="font-mono text-foreground/90">%LOCALAPPDATA%\larp</span> — use{" "}
-                    <span className="font-mono text-foreground/90">{shared.canonical}\data</span>{" "}
-                    and{" "}
-                    <span className="font-mono text-foreground/90">{shared.canonical}\cache</span>.
-                    Compiled pipeline blobs are keyed per build, so each fork still compiles its
-                    own set once; afterwards both load from this folder. A snapshot
-                    of the saves is taken before each launch (the last five are kept), and only
-                    one runner can run at a time while they share the store.
+                    Every linked runner — and its own launcher through{" "}
+                    <span className="font-mono text-foreground/90">%LOCALAPPDATA%\larp</span> — reads
+                    and writes{" "}
+                    <span className="font-mono text-foreground/90">{shared.canonical}\data</span>.
+                    Where LarpCity is installed, VODKA also shares its pipeline cache; a fork with
+                    its own cache layout (larp-more-better's cache-v06) keeps that local. A snapshot
+                    of the saves is taken before each launch (the last five are kept), and only one
+                    runner can run at a time while they share the store.
                   </p>
                   {shared.backup && (
                     <p className="text-[11.5px] text-muted-foreground">
@@ -701,17 +720,41 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                 <>
                   <p className="text-muted-foreground">{shared.detail}</p>
                   <p className="text-[11.5px] text-muted-foreground">
-                    Saves are copied to a timestamped backup under the launcher's data folder
-                    first. LarpCity's saves win on conflict; VODKA-only saves are merged in. The
-                    shader cache is shared in place, so VODKA's local one is discarded and
-                    rebuilt. Each fork keeps its own settings.ini.
+                    The store owner's saves are copied to a timestamped backup under the launcher's
+                    data folder first. Its saves win on conflict; saves that exist only in another
+                    fork are merged in. VODKA's shader cache is shared in place where LarpCity is
+                    installed. Each fork keeps its own settings.ini.
                   </p>
                   <Button onClick={() => void linkShared()} loading={sharing}>
                     <FolderInput />
-                    Link VODKA to LarpCity
+                    Link runners together
                   </Button>
                 </>
               )}
+
+              {shared?.copies.map((id) => {
+                const name = boot.runners.find((runner) => runner.id === id)?.name ?? id;
+                return (
+                  <div key={id} className="rounded-lg border border-border bg-background/40 p-3">
+                    <p className="text-[11.5px] leading-5 text-muted-foreground">
+                      <span className="text-foreground/90">{name}</span> refuses linked folders: its
+                      own launcher rejects a junction inside its install and exits with
+                      <span className="font-mono"> link</span>. Copy the saves into it instead — its
+                      current store is backed up first.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-2"
+                      loading={copying === id}
+                      onClick={() => void copySavesInto(id)}
+                    >
+                      <FolderInput />
+                      Copy saves into {name}
+                    </Button>
+                  </div>
+                );
+              })}
             </CardContent>
           </Card>
           </TabsContent>

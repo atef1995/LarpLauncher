@@ -4,6 +4,7 @@
     "name": "LarpCity (NVIDIA)",
     "tagline": "Stable Windows build with the full runtime package",
     "repo": "larpcity/larp",
+    "mirror": "https://git.larpcity.xyz/larpcity/larp",
     "kind": "release_zip",
     "assetInclude": "windows-nvidia-FULL|windows-FULL",
     "assetExclude": "amd,linux",
@@ -57,6 +58,37 @@
     "accent": "amber",
     "sizeHint": "~127 MB",
     "note": "AMD-only build. NVIDIA users should stay on the stable channel."
+  },
+  {
+    "id": "larp-more-better",
+    "name": "larp-more-better",
+    "tagline": "Universal Windows build with native shader translation and its own desktop launcher",
+    "repo": "larp-more-better/larp-more-better",
+    "kind": "release_zip",
+    "assetInclude": "universal",
+    "assetExclude": "source,sha256",
+    "stripRoot": true,
+    "launch": {
+      "exe": "larp-launcher.exe",
+      "args": "--play",
+      "gameDirFile": true
+    },
+    "preserve": [
+      "data",
+      "mods",
+      "logs",
+      "cache",
+      "cache-v06",
+      "game-dir.txt",
+      "env.ini",
+      "settings.ini",
+      "options.ini",
+      "bindings.ini",
+      "controls.ini"
+    ],
+    "accent": "emerald",
+    "sizeHint": "~182 MB",
+    "note": "One universal zip for every CPU. Play hands off to the package's own launcher (--play), so its pre-flight checks stay in place; Series S and the hardware presets are picked inside larp-launcher.exe."
   },
   {
     "id": "revictory",

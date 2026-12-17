@@ -48,7 +48,7 @@ const busyLabel: Record<string, string> = {
   importing: "Importing",
 };
 
-function statusOf(runner: RunnerView, update: UpdateInfo | undefined, adopted: boolean) {
+function statusOf(runner: RunnerView, update: UpdateInfo | undefined) {
   if (runner.state === "running" || runner.running) {
     return { label: "Running", variant: "emerald" as const, pulse: true };
   }
@@ -59,8 +59,9 @@ function statusOf(runner: RunnerView, update: UpdateInfo | undefined, adopted: b
     return { label: "Failed", variant: "destructive" as const, pulse: false };
   }
   if (runner.installed) {
-    // An adopted folder is updated by the launcher that owns it.
-    return update?.hasUpdate && !adopted
+    // An adopted folder is updated in place too: the overlay keeps its warm
+    // shader cache, while a fresh managed install would recompile everything.
+    return update?.hasUpdate
       ? { label: "Update available", variant: "amber" as const, pulse: false }
       : { label: "Ready", variant: "emerald" as const, pulse: false };
   }
@@ -109,7 +110,7 @@ export function RunnerCard({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const accent = accents[runner.accent] ?? accents.cyan;
   const adopted = runner.source === "adopted";
-  const status = statusOf(runner, update, adopted);
+  const status = statusOf(runner, update);
   const busy = runner.busy || !!busyLabel[runner.state];
   const downloading = progress?.phase === "download" || progress?.phase === "import";
   const pct = progress ? percent(progress.received, progress.total) : 0;
@@ -224,6 +225,11 @@ export function RunnerCard({
         )}
         <span>{kindLabel[runner.kind] ?? runner.kind}</span>
         {adopted && <span className="text-primary/80">· in place</span>}
+        {update?.error && (
+          <span className="text-amber" title={update.error}>
+            · update check failed
+          </span>
+        )}
         {runner.sizeHint && <span>· {runner.sizeHint}</span>}
       </div>
 
@@ -302,7 +308,7 @@ export function RunnerCard({
               <Play className="fill-current" />
               {runner.ownLauncher ? "Open launcher" : "Play"}
             </Button>
-            {update?.hasUpdate && !adopted && (
+            {update?.hasUpdate && (
               <Button variant="soft" size="md" onClick={() => onInstall(false)}>
                 <Download />
                 Update

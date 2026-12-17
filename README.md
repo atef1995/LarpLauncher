@@ -128,7 +128,8 @@ into `RunnerProfile`. Adding a runner is a JSON entry.
     "exe": "series-x.cmd",
     "exeX": "series-x.cmd",
     "exeS": "series-s.cmd",
-    "args": ""                             // supports {game_exe}, {game_dir} and {console}
+    "args": "",                            // supports {game_exe}, {game_dir} and {console}
+    "gameDirFile": false                   // the package reads game-dir.txt even for an exe entry
   },
   "preserve": ["data", "mods", "cache", "game-dir.txt", "settings.ini", "options.ini"],
   "accent": "cyan",
@@ -148,7 +149,18 @@ path. Packages without it fall back to the command line
 still applies. When the install folder carries a portable `data\` or `cache\` beside the
 executable, those are passed as `LARP_DATA_DIR` / `LARP_CACHE_DIR` unless you override them.
 
-The zip ships no D3D12/DLSS/SDL3 files: VODKA fetches them on demand. The card's menu has
+larp-more-better is also a `release_zip`, but one universal zip per tag
+(`larp-more-better-<tag>-universal.zip`, wrapped in a single folder, so `stripRoot`). Its
+**Play** runs `larp-launcher.exe --play`: the package's own desktop launcher resolves the
+title, verifies the build and applies its pre-flight checks, then starts the game without a
+window of its own — the same entry its Steam shortcuts use. That launcher reads the game
+folder from `game-dir.txt` even though the entry is an `.exe`, which is what
+`"gameDirFile": true` tells the launcher to write. Series S and the hardware presets are
+picked inside `larp-launcher.exe` (or `series-s.cmd` / `series-x.cmd`, which force one
+preset each and are therefore not used for Play); `BUILD.txt` carries a `version=` line and
+that, not its prose first line, is what the card shows and compares.
+
+VODKA's zip ships no D3D12/DLSS/SDL3 files: VODKA fetches them on demand. The card's menu has
 **Install runtimes**, which runs the shipped `scripts\get-runtimes.ps1` (D3D12, DLSS,
 Streamline, MFG, FSR, SDL3) and streams its progress into the console. Until
 `D3D12\D3D12Core.dll` exists the launcher refuses to start it, because the title dies with
@@ -156,30 +168,38 @@ Streamline, MFG, FSR, SDL3) and streams its progress into the console. Until
 downloader is wrapped so it still verifies hashes and signatures on Windows images whose
 PowerShell lacks `Get-FileHash` / `Get-AuthenticodeSignature`.
 
-## Sharing saves and the shader cache between LarpCity and VODKA
+## Sharing saves and the shader cache between runners
 
 The forks all store progress under the same Xbox title id (`7952987A`) and the same
 Connected Storage layout, so nothing needs converting — only the folders differ. LarpCity's
 `bin\launch.ps1` pins `LARP_DATA_DIR` / `LARP_CACHE_DIR` to its own folder, so environment
 variables cannot redirect it; VODKA honours them but keeps its data in
-`%LOCALAPPDATA%\larp\data` when run directly.
+`%LOCALAPPDATA%\larp\data` when run directly. larp-more-better reads `data\` beside its
+launcher.
 
-Settings → Advanced → **Shared saves & shader cache** fixes that with directory junctions:
-VODKA's `data\7952987A` and `cache` point at LarpCity's. Before any change, VODKA's existing
-saves are copied to a timestamped folder under the launcher's data folder
-(`backups\shared-saves-<stamp>\`). LarpCity's saves win on conflict, VODKA-only saves are
-merged in, the cache is shared in place (VODKA's local one is discarded and rebuilds), and
-each fork keeps its own `settings.ini`, `options.ini` and crash logs.
+Settings → Advanced → **Shared saves & shader cache** fixes that with directory junctions.
+One runner **owns** the store and every other installed one links to it; the owner is the
+first installed entry of `FAMILY` (`larp-nvidia`, `larp-amd`, `vodka`, `larp-more-better`),
+so a PC with only VODKA and larp-more-better shares VODKA's folder — **no LarpCity install is
+required**. A machine with a single runner has nothing to link and the card says so.
+
+Before any change, each fork's existing saves are copied to a timestamped folder under the
+launcher's data folder (`backups\shared-saves-<stamp>\<id>-data\`). The owner's saves win on
+conflict, fork-only saves are merged in, each fork keeps its own `settings.ini`,
+`options.ini` and crash logs, and the pipeline cache is linked only where a LarpCity install
+holds it (VODKA's `cache\`; larp-more-better's `cache-v06\` is its own format and stays
+local).
 
 While the link is on, the launcher enforces one writer at a time: it refuses to start a
 second fork (and refuses when `vodka.exe` / `larp.exe` / the title is already running
 outside it), and it snapshots the save store before every launch, keeping the last five
-copies under `backupsuto-saves-<stamp>\`. Linking is refused while either game is running.
+copies under `backups\auto-saves-<stamp>\`. Linking is refused while any fork or the game is
+running.
 
 The link is a junction, so no administrator rights are needed and both launchers keep
-working. To undo it, delete the two junctions (`rmdir` on them removes the link, not the
-saves) and the backups stay where they are. Pipeline cache entries are build-scoped, so a
-switch between forks may still compile a few shaders of its own; saves are fully shared.
+working. To undo it, delete the junctions (`rmdir` on them removes the link, not the saves)
+and the backups stay where they are. Pipeline cache entries are build-scoped, so a switch
+between forks may still compile a few shaders of its own; saves are fully shared.
 
 ## Where the shader caches end up
 

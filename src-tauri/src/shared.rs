@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 /// title id. Every fork stores them under `data\7952987A\`.
 const TITLE_ID: &str = "7952987A";
 
-/// Runners that write the same 7952987A store once it is shared.
-pub const FAMILY: [&str; 3] = ["larp-nvidia", "larp-amd", "vodka"];
+/// Runners that write the same 7952987A store once it is shared, in owner
+/// preference order: the first installed one owns the store and every other
+/// installed one links to it. LarpCity first is only a preference, not a
+/// requirement — VODKA + larp-more-better alone work the same way.
+pub const FAMILY: [&str; 4] = ["larp-nvidia", "larp-amd", "vodka", "larp-more-better"];
 
 /// Auto snapshots kept before each launch while sharing is on.
 const AUTO_BACKUPS: usize = 5;
@@ -17,16 +20,19 @@ const AUTO_BACKUPS: usize = 5;
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedStatus {
-    /// A LarpCity install and a VODKA install are both present.
+    /// Another family fork is installed beside the store owner, so linking can do something.
     pub available: bool,
-    /// VODKA's data/cache folders already resolve to LarpCity's.
+    /// Every other installed fork's save folders already resolve to the owner's.
     pub linked: bool,
-    /// LarpCity folder both runners would use.
+    /// Folder of the runner that owns the shared save store.
     pub canonical: String,
     /// What blocks linking, or what the link does.
     pub detail: String,
     /// Backup taken by the last link, for the UI to mention.
     pub backup: String,
+    /// Installed forks that cannot use a linked folder (they get a copy on
+    /// demand instead); runner ids, so the UI can offer one button per fork.
+    pub copies: Vec<String>,
 }
 
 fn clean(path: &Path) -> PathBuf {
@@ -42,6 +48,7 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 fn installed_dir(state: &AppState, ids: &[&str]) -> Option<PathBuf> {
+    let profiles = catalog::profiles();
     for id in ids {
         let record = state.record(id);
         if record.source == "adopted" || !record.install_dir.trim().is_empty() {
@@ -51,6 +58,16 @@ fn installed_dir(state: &AppState, ids: &[&str]) -> Option<PathBuf> {
             }
         }
         let dir = state.install_dir(id);
+        // A fork whose installer never wrote a record is still installed when
+        // its own entry point is there (larp-more-better's larp-launcher.exe).
+        let entry = profiles
+            .iter()
+            .find(|profile| profile.id == *id)
+            .map(|profile| profile.launch.exe.clone())
+            .unwrap_or_default();
+        if !entry.is_empty() && dir.join(&entry).is_file() {
+            return Some(dir);
+        }
         if dir.join("series-x.cmd").is_file() || dir.join("series-s.cmd").is_file() {
             return Some(dir);
         }
@@ -71,64 +88,214 @@ fn windows_larp() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("larp"))
 }
 
-fn vodka_dir(state: &AppState) -> Option<PathBuf> {
-    let profiles = catalog::profiles();
-    if !profiles.iter().any(|p| p.id == "vodka") {
-        return None;
-    }
-    let record = state.record("vodka");
-    let dir = if record.install_dir.trim().is_empty() {
-        state.install_dir("vodka")
-    } else {
-        clean(Path::new(record.install_dir.trim()))
-    };
-    dir.join("vodka.exe").is_file().then_some(dir)
-}
-
 fn is_junction_to(link: &Path, target: &Path) -> bool {
     link.exists() && same(link, target)
 }
 
-pub fn status(state: &AppState) -> SharedStatus {
-    let Some(canonical) = larp_dir(state) else {
-        return SharedStatus {
-            available: false,
-            detail: "Install LarpCity first — its folder holds the saves.".to_string(),
-            ..Default::default()
-        };
-    };
-    let Some(vodka) = vodka_dir(state) else {
-        return SharedStatus {
-            available: false,
-            canonical: canonical.to_string_lossy().to_string(),
-            detail: "Install VODKA first.".to_string(),
-            ..Default::default()
-        };
-    };
-    let global_linked = windows_larp()
+/// A fork's display name from the catalog, so a new fork needs no match arm here.
+fn label(id: &str) -> String {
+    catalog::profiles()
+        .into_iter()
+        .find(|p| p.id == id)
+        .map(|p| p.name)
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The runner whose folder owns the shared save store: the first installed
+/// member of FAMILY. Nothing here needs LarpCity — a machine with only VODKA and
+/// larp-more-better gets VODKA's folder as the store.
+fn store_owner(state: &AppState) -> Option<(String, PathBuf)> {
+    FAMILY
+        .iter()
+        .find_map(|id| installed_dir(state, &[id]).map(|dir| ((*id).to_string(), dir)))
+}
+
+/// Family members that are not the store owner — the stores that get linked
+/// into it — with their install dirs.
+fn others(state: &AppState) -> Vec<(String, PathBuf)> {
+    let owner = store_owner(state).map(|(id, _)| id);
+    FAMILY
+        .iter()
+        .filter(|id| Some((*id).to_string()) != owner)
+        .filter_map(|id| installed_dir(state, &[id]).map(|dir| ((*id).to_string(), dir)))
+        .collect()
+}
+
+/// The fork's `data\7952987A` already resolves to the canonical store.
+fn data_shared(dir: &Path, canonical_saves: &Path) -> bool {
+    is_junction_to(&dir.join("data").join(TITLE_ID), canonical_saves)
+}
+
+fn cache_shared(dir: &Path, canonical_cache: &Path) -> bool {
+    is_junction_to(&dir.join("cache"), canonical_cache)
+}
+
+/// Forks whose launcher rejects a linked install. larp-more-better's `no_link`
+/// check (`launcher/apps/larp-launcher/src/lib.rs`) fails with "link" for any
+/// symlink or junction it meets on a path inside its folder — including
+/// `data\7952987A` — so its save store must stay a real folder. Such a fork can
+/// own the store or receive a copy of it, never link to it.
+pub(crate) fn refuses_links(id: &str) -> bool {
+    id == "larp-more-better"
+}
+
+/// A symlink or an NTFS junction (a reparse point without the symlink flag).
+fn is_link(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => true,
+        Ok(meta) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                meta.file_attributes() & 0x400 != 0
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = meta;
+                false
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+/// Gives a link-refusing fork a real save folder in place of a link. An earlier
+/// build's junction is copied out through the old link first, so nothing is
+/// lost, then replaced by a plain folder. A no-op for every other fork.
+pub fn heal_link(dir: &Path, id: &str) -> Result<(), String> {
+    if !refuses_links(id) {
+        return Ok(());
+    }
+    let saves = dir.join("data").join(TITLE_ID);
+    if !is_link(&saves) {
+        return Ok(());
+    }
+    let staging = dir.join("data").join(format!(".{TITLE_ID}-unlinking"));
+    if staging.exists() || is_link(&staging) {
+        remove_link(&staging)?;
+    }
+    // Copies through the link, so the content the game saw is kept.
+    copy_all(&saves, &staging)?;
+    remove_link(&saves)?;
+    std::fs::rename(&staging, &saves)
+        .map_err(|e| format!("could not give {} a real save folder: {e}", dir.display()))
+}
+
+/// Forks whose pipeline cache can be shared as a whole folder. VODKA uses the
+/// LarpCity `cache\` layout; larp-more-better keeps `cache-v06\` (a different
+/// packfile format) beside it and stays local.
+fn shares_cache(id: &str) -> bool {
+    id == "vodka"
+}
+
+/// The LarpCity `cache\` every VODKA in the family links to. `None` when no
+/// LarpCity is installed: the pipeline cache then stays per fork, because the
+/// fork that owns the saves may compile into its own layout (`cache-v06\`).
+fn larp_cache(state: &AppState) -> Option<PathBuf> {
+    larp_dir(state).map(|dir| dir.join("cache"))
+}
+
+/// `%LOCALAPPDATA%\larp` is where a fork started outside this launcher reads its
+/// saves; it must point at the same store, and at LarpCity's cache when that
+/// exists.
+fn global_linked(saves: &Path, cache: Option<&Path>) -> bool {
+    windows_larp()
         .map(|root| {
-            is_junction_to(&root.join("cache"), &canonical.join("cache"))
-                && is_junction_to(
-                    &root.join("data").join(TITLE_ID),
-                    &canonical.join("data").join(TITLE_ID),
-                )
+            is_junction_to(&root.join("data").join(TITLE_ID), saves)
+                && cache.map_or(true, |cache| is_junction_to(&root.join("cache"), cache))
         })
-        .unwrap_or(true);
-    let linked = is_junction_to(&vodka.join("data").join(TITLE_ID), &canonical.join("data").join(TITLE_ID))
-        && is_junction_to(&vodka.join("cache"), &canonical.join("cache"))
-        && global_linked;
+        .unwrap_or(true)
+}
+
+pub fn status(state: &AppState) -> SharedStatus {
+    let Some((owner_id, owner_dir)) = store_owner(state) else {
+        return SharedStatus {
+            available: false,
+            detail: "Install VODKA, LarpCity or larp-more-better — a single save store can then serve every runner on this PC.".to_string(),
+            ..Default::default()
+        };
+    };
+    let owner = label(&owner_id);
+    let forks = others(state);
+    if forks.is_empty() {
+        return SharedStatus {
+            available: false,
+            canonical: owner_dir.to_string_lossy().to_string(),
+            detail: format!(
+                "{} owns the saves. Install a second runner — {} — and it can use the same save store.",
+                owner,
+                FAMILY
+                    .iter()
+                    .filter(|id| **id != owner_id)
+                    .map(|id| label(id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            ..Default::default()
+        };
+    }
+    let owner_saves = owner_dir.join("data").join(TITLE_ID);
+    let owner_cache = larp_cache(state);
+    let fork_linked = |(id, dir): &(String, PathBuf)| {
+        data_shared(dir, &owner_saves)
+            && (!shares_cache(id) || owner_cache.as_ref().map_or(true, |cache| cache_shared(dir, cache)))
+    };
+    // A fork that refuses links cannot share the folder, so it never counts as
+    // unlinked — it receives a copy of the store instead.
+    let linkable: Vec<(String, PathBuf)> = forks
+        .iter()
+        .filter(|(id, _)| !refuses_links(id))
+        .cloned()
+        .collect();
+    let copies: Vec<String> = forks
+        .iter()
+        .filter(|(id, _)| refuses_links(id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let unlinked: Vec<String> = linkable
+        .iter()
+        .filter(|fork| !fork_linked(fork))
+        .map(|(id, _)| label(id))
+        .collect();
+    let global = global_linked(&owner_saves, owner_cache.as_deref());
+    let linked = unlinked.is_empty() && global;
+    let who = linkable
+        .iter()
+        .map(|(id, _)| label(id))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let copies_note = if copies.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " {} rejects linked folders (its launcher refuses junctions), so it gets a copy of this store from Storage → Game saves.",
+            copies.iter().map(|id| label(id)).collect::<Vec<_>>().join(" and ")
+        )
+    };
     SharedStatus {
         available: true,
         linked,
-        canonical: canonical.to_string_lossy().to_string(),
+        canonical: owner_dir.to_string_lossy().to_string(),
         detail: if linked {
+            if who.is_empty() {
+                format!("{owner} owns the saves every fork uses.{copies_note}")
+            } else {
+                format!(
+                    "{who}: every linked fork — including its own launcher — reads and writes {owner}'s saves ({TITLE_ID}), and each fork keeps its own settings.ini.{copies_note}"
+                )
+            }
+        } else if unlinked.is_empty() {
             format!(
-                "VODKA — including its own launcher — reads and writes LarpCity's saves ({TITLE_ID}) and shader cache; per-fork settings stay local."
+                "Only the Windows larp folder is still separate: link it so a fork started outside this launcher also sees {owner}'s saves.{copies_note}"
             )
         } else {
-            "Link VODKA's data and cache folders to LarpCity's so both runners share saves and shader cache.".to_string()
+            format!(
+                "Point {} at {owner}'s save store so every runner sees the same games. Nothing is deleted: the store is merged and backed up first.{copies_note}",
+                unlinked.join(" and ")
+            )
         },
         backup: String::new(),
+        copies,
     }
 }
 
@@ -137,7 +304,7 @@ pub fn linked(state: &AppState) -> bool {
 }
 
 fn canonical_saves(state: &AppState) -> Option<PathBuf> {
-    larp_dir(state).map(|dir| dir.join("data").join(TITLE_ID))
+    store_owner(state).map(|(_, dir)| dir.join("data").join(TITLE_ID))
 }
 
 /// True when the title or one of the runners is already running outside this
@@ -163,11 +330,11 @@ pub fn running_image() -> Option<String> {
         .map(str::to_string)
 }
 
-/// Copies the live save store aside before a launch. LarpCity's and VODKA's
-/// writes go to the same files now, so a corrupted session can always be rolled
-/// back to the state it had before it started.
+/// Copies the live save store aside before a launch. Every linked fork writes
+/// the same files now, so a corrupted session can always be rolled back to the
+/// state it had before it started.
 pub fn backup_saves(state: &AppState) -> Result<PathBuf, String> {
-    let saves = canonical_saves(state).ok_or("LarpCity is not installed.")?;
+    let saves = canonical_saves(state).ok_or("No runner is installed yet.")?;
     if !saves.is_dir() {
         return Err("there are no saves yet".to_string());
     }
@@ -227,7 +394,7 @@ fn copy_missing(from: &Path, to: &Path) -> Result<u64, String> {
     Ok(copied)
 }
 
-fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("create {}: {e}", to.display()))?;
     for entry in std::fs::read_dir(from).map_err(|e| format!("read {}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -290,17 +457,22 @@ pub(crate) fn junction(link: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Points VODKA's `data` and `cache` at LarpCity's, after copying everything it
-/// currently has into a timestamped backup under the launcher's data folder.
-/// Nothing is deleted: existing LarpCity saves win, VODKA-only saves are merged
-/// in, and the backup keeps the pre-merge state.
+/// Points every other installed runner's `data\7952987A` at the store owner's
+/// (VODKA's `cache` at LarpCity's, when a LarpCity install exists), after
+/// copying everything they hold into a timestamped backup under the launcher's
+/// data folder. Nothing is deleted: the owner's saves win, fork-only saves are
+/// merged in, and the backup keeps the pre-merge state.
 pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
-    let Some(canonical) = larp_dir(state) else {
-        return Err("Install LarpCity first — its folder holds the saves.".to_string());
+    let Some((owner_id, owner_dir)) = store_owner(state) else {
+        return Err("Install VODKA, LarpCity or larp-more-better first.".to_string());
     };
-    let Some(vodka) = vodka_dir(state) else {
-        return Err("Install VODKA first.".to_string());
-    };
+    let forks = others(state);
+    if forks.is_empty() {
+        return Err(format!(
+            "{} is the only runner installed — install a second one and its saves link to this same store.",
+            label(&owner_id)
+        ));
+    }
     if let Some(image) = running_image() {
         return Err(format!(
             "Close {image} first — linking moves the save file it is using."
@@ -308,29 +480,33 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
     }
     for id in FAMILY {
         if state.pid_of(id).is_some() {
-            return Err("Stop both runners before linking their folders.".to_string());
+            return Err("Stop every runner before linking their folders.".to_string());
         }
     }
 
-    let canonical_data = canonical.join("data");
-    let canonical_saves = canonical_data.join(TITLE_ID);
-    let canonical_cache = canonical.join("cache");
-    std::fs::create_dir_all(&canonical_saves).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&canonical_cache).map_err(|e| e.to_string())?;
+    let owner_data = owner_dir.join("data");
+    let owner_saves = owner_data.join(TITLE_ID);
+    let owner_cache = larp_cache(state);
+    std::fs::create_dir_all(&owner_saves).map_err(|e| e.to_string())?;
+    if let Some(cache) = &owner_cache {
+        std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
+    }
 
-    // Saves VODKA has right now, including the ones it wrote to the shared
+    // Saves each fork has right now, including the ones written to the shared
     // Windows location while it ran unlinked.
     let mut sources: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let vodka_saves = vodka.join("data").join(TITLE_ID);
-    if vodka_saves.is_dir() && !is_junction_to(&vodka_saves, &canonical_saves) {
-        sources.push((vodka_saves.clone(), PathBuf::from("vodka-data")));
+    for (id, dir) in &forks {
+        let saves = dir.join("data").join(TITLE_ID);
+        if saves.is_dir() && !is_junction_to(&saves, &owner_saves) {
+            sources.push((saves.clone(), PathBuf::from(format!("{id}-data"))));
+        }
     }
     if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
         let shared = PathBuf::from(local_app)
             .join("larp")
             .join("data")
             .join(TITLE_ID);
-        if shared.is_dir() {
+        if shared.is_dir() && !is_junction_to(&shared, &owner_saves) {
             sources.push((shared, PathBuf::from("windows-larp-data")));
         }
     }
@@ -344,48 +520,69 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
         copy_all(path, &target)?;
     }
 
-    // Merge saves (never overwrite LarpCity's).
+    // Merge saves (never overwrite the owner's).
     if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
         let shared = PathBuf::from(local_app).join("larp").join("data");
         if shared.is_dir() {
-            merge_saves(&shared, &canonical_data)?;
+            merge_saves(&shared, &owner_data)?;
         }
     }
-    merge_saves(&vodka.join("data"), &canonical_data)?;
+    for (_, dir) in &forks {
+        merge_saves(&dir.join("data"), &owner_data)?;
+    }
 
     // Junction only the saves folder, so each fork keeps its own settings.ini,
-    // crash logs and menu_style.ini. The cache is shared as a whole; entries are
-    // build-scoped and rebuild on demand, so nothing is copied.
-    if vodka_saves.exists() && !is_junction_to(&vodka_saves, &canonical_saves) {
-        remove_link(&vodka_saves)?;
+    // crash logs and menu_style.ini. VODKA's `cache\` is linked as a whole when
+    // a LarpCity install holds the shared pipeline cache; entries are
+    // build-scoped and rebuild on demand, so nothing is copied. A fork that
+    // refuses links is skipped — linking it would make its launcher fail.
+    for (id, dir) in &forks {
+        if refuses_links(id) {
+            continue;
+        }
+        let saves = dir.join("data").join(TITLE_ID);
+        if saves.exists() && !is_junction_to(&saves, &owner_saves) {
+            remove_link(&saves)?;
+        }
+        std::fs::create_dir_all(dir.join("data")).map_err(|e| e.to_string())?;
+        junction(&saves, &owner_saves)?;
+        if let Some(cache) = owner_cache.as_ref().filter(|_| shares_cache(id)) {
+            let fork_cache = dir.join("cache");
+            if fork_cache.exists() && !is_junction_to(&fork_cache, cache) {
+                remove_link(&fork_cache)?;
+            }
+            junction(&fork_cache, cache)?;
+        }
     }
-    std::fs::create_dir_all(vodka.join("data")).map_err(|e| e.to_string())?;
-    junction(&vodka_saves, &canonical_saves)?;
-    let vodka_cache = vodka.join("cache");
-    if vodka_cache.exists() && !is_junction_to(&vodka_cache, &canonical_cache) {
-        remove_link(&vodka_cache)?;
-    }
-    junction(&vodka_cache, &canonical_cache)?;
 
-    // VODKA's own launcher (and every other fork started outside this app)
+    // A fork that refuses links gets the store as a real copy instead. If an
+    // earlier build linked its save folder, put a real folder back: its
+    // launcher fails with "link" on any reparse point inside its install.
+    for (id, dir) in forks.iter().filter(|(id, _)| refuses_links(id)) {
+        heal_link(dir, id)?;
+    }
+
+    // A fork's own launcher (and every other fork started outside this app)
     // defaults to %LOCALAPPDATA%\larp, so redirect that root too.
     if let Some(root) = windows_larp() {
-        let global_cache = root.join("cache");
-        if global_cache.is_dir() && !is_junction_to(&global_cache, &canonical_cache) {
-            copy_missing(&global_cache, &canonical_cache)?;
-            remove_link(&global_cache)?;
+        if let Some(cache) = &owner_cache {
+            let global_cache = root.join("cache");
+            if global_cache.is_dir() && !is_junction_to(&global_cache, cache) {
+                copy_missing(&global_cache, cache)?;
+                remove_link(&global_cache)?;
+            }
+            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            junction(&global_cache, cache)?;
         }
-        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        junction(&global_cache, &canonical_cache)?;
 
         let global_data = root.join("data");
         let global_saves = global_data.join(TITLE_ID);
-        if global_saves.is_dir() && !is_junction_to(&global_saves, &canonical_saves) {
-            merge_saves(&global_data, &canonical_data)?;
+        if global_saves.is_dir() && !is_junction_to(&global_saves, &owner_saves) {
+            merge_saves(&global_data, &owner_data)?;
             remove_link(&global_saves)?;
         }
         std::fs::create_dir_all(&global_data).map_err(|e| e.to_string())?;
-        junction(&global_saves, &canonical_saves)?;
+        junction(&global_saves, &owner_saves)?;
     }
 
     let mut report = status(state);
@@ -404,6 +601,61 @@ fn merge_saves(from: &Path, canonical_data: &Path) -> Result<u64, String> {
 #[tauri::command]
 pub fn shared_saves(state: State<'_, AppState>) -> SharedStatus {
     status(&state)
+}
+
+/// Mirror of the owner's save store into a fork that refuses linked folders.
+/// Its current store is backed up first under `<data root>\backups\`.
+pub fn refresh_copy(state: &AppState, id: &str) -> Result<String, String> {
+    if !refuses_links(id) {
+        return Err(format!("{} can use a linked folder; link it instead.", label(id)));
+    }
+    let Some((owner_id, owner_dir)) = store_owner(state) else {
+        return Err("Install a runner that holds the saves first.".to_string());
+    };
+    if owner_id == id {
+        return Err(format!("{} owns the store — there is nothing to copy into it.", label(id)));
+    }
+    let dir = installed_dir(state, &[id]).ok_or(format!("{} is not installed.", label(id)))?;
+    if state.pid_of(id).is_some() {
+        return Err(format!("Stop {} before copying saves into it.", label(id)));
+    }
+    if let Some(image) = running_image() {
+        return Err(format!("Close {image} first — it is writing saves."));
+    }
+    let source = owner_dir.join("data").join(TITLE_ID);
+    if !source.is_dir() {
+        return Err(format!("{} has no save folder yet.", label(&owner_id)));
+    }
+
+    heal_link(&dir, id)?;
+    let target = dir.join("data").join(TITLE_ID);
+    let mut backup = String::new();
+    if target.is_dir() {
+        let dest = state
+            .data_root()
+            .join("backups")
+            .join(format!("saves-copy-{}", stamp()))
+            .join(format!("{id}-data"));
+        copy_all(&target, &dest)?;
+        backup = dest.to_string_lossy().to_string();
+    }
+    if target.exists() {
+        remove_link(&target)?;
+    }
+    std::fs::create_dir_all(dir.join("data")).map_err(|e| e.to_string())?;
+    copy_all(&source, &target)?;
+    Ok(backup)
+}
+
+#[tauri::command]
+pub fn refresh_save_copy(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<SharedStatus, String> {
+    let backup = refresh_copy(&state, &id)?;
+    let mut report = status(&state);
+    report.backup = backup;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -444,6 +696,47 @@ mod tests {
         // Unrelated backups (the link-time ones) are never pruned.
         assert!(root.join("shared-saves-keep").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_forks_with_the_larpcity_cache_layout_share_the_cache() {
+        // VODKA writes cache\ exactly as LarpCity does; larp-more-better's
+        // cache-v06\ packfiles are its own format.
+        assert!(shares_cache("vodka"));
+        assert!(!shares_cache("larp-more-better"));
+        assert!(!shares_cache("larp-nvidia"));
+    }
+
+    #[test]
+    fn every_fork_in_the_family_has_a_catalog_name() {
+        assert_eq!(label("larp-nvidia"), "LarpCity (NVIDIA)");
+        assert_eq!(label("larp-amd"), "LarpCity (AMD)");
+        assert_eq!(label("vodka"), "VODKA");
+        // larp-more-better's catalog name is its id; it must still resolve.
+        assert_eq!(label("larp-more-better"), "larp-more-better");
+        // An unknown id falls back to itself rather than panicking.
+        assert_eq!(label("nope"), "nope");
+    }
+
+    #[test]
+    fn heal_link_leaves_plain_folders_and_other_forks_alone() {
+        let dir = std::env::temp_dir().join(format!("ll-heal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let saves = dir.join("data").join(TITLE_ID);
+        std::fs::create_dir_all(saves.join("saves")).unwrap();
+        std::fs::write(saves.join("saves").join("slot0"), b"save").unwrap();
+
+        // Already a real folder: nothing to do.
+        heal_link(&dir, "larp-more-better").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(saves.join("saves").join("slot0")).unwrap(),
+            "save"
+        );
+        // A fork that accepts links is never given a copy.
+        heal_link(&dir, "vodka").unwrap();
+        assert!(saves.is_dir());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -563,18 +856,21 @@ pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
         if !install.is_dir() || (record.source.is_empty() && record.install_dir.trim().is_empty() && record.tag.is_empty()) {
             continue;
         }
-        let cache_dir = install.join("cache");
+        // VODKA keeps the LarpCity `cache\`; larp-more-better compiles into
+        // `cache-v06\`. A fork with neither folder yet has nothing to report.
+        let Some(cache_dir) = [install.join("cache"), install.join("cache-v06")]
+            .into_iter()
+            .find(|path| path.is_dir())
+        else {
+            continue;
+        };
         let data_dir = install.join("data");
         runners.push(RunnerCache {
             id: id.to_string(),
-            name: match id {
-                "vodka" => "VODKA".to_string(),
-                "larp-amd" => "LarpCity (AMD)".to_string(),
-                _ => "LarpCity (NVIDIA)".to_string(),
-            },
+            name: label(id),
             install_dir: install.to_string_lossy().to_string(),
             cache_dir: cache_dir.to_string_lossy().to_string(),
-            cache_shared: inside(&cache_dir, cache),
+            cache_shared: shares_cache(id) && inside(&cache_dir, cache),
             data_dir: data_dir.to_string_lossy().to_string(),
             data_shared: inside(&data_dir.join(TITLE_ID), &cache.parent().unwrap_or(cache).join("data").join(TITLE_ID)),
         });

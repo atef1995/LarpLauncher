@@ -90,6 +90,8 @@ export type SharedStatus = {
   canonical: string;
   detail: string;
   backup: string;
+  /** Installed forks that cannot use a linked folder; they get a copy instead. */
+  copies: string[];
 };
 
 export type PathsView = { root: string; dataRoot: string; runners: string; logs: string };
@@ -106,6 +108,8 @@ export type UpdateInfo = {
   latestTag: string | null;
   hasUpdate: boolean;
   error: string | null;
+  /** The release's own shader-cache note; empty when it says nothing about it. */
+  cacheNote: string;
 };
 
 export type AppUpdate = {

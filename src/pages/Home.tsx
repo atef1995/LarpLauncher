@@ -252,10 +252,17 @@ export function Home({ launcher, onNavigate }: { launcher: Launcher; onNavigate:
                 )}
 
                 {selected.installed && !selected.running && updates[selected.id]?.hasUpdate && (
-                  <Button variant="secondary" className="w-full" onClick={() => void launcher.startInstall(selected.id)}>
-                    <Download />
-                    Update to {updates[selected.id]?.latestTag}
-                  </Button>
+                  <>
+                    <Button variant="secondary" className="w-full" onClick={() => void launcher.startInstall(selected.id)}>
+                      <Download />
+                      Update to {updates[selected.id]?.latestTag}
+                    </Button>
+                    {updates[selected.id]?.cacheNote && (
+                      <p className="rounded-md border border-amber/25 bg-amber/[0.06] px-2.5 py-1.5 text-[11.5px] leading-5 text-amber/90">
+                        Shader cache: {updates[selected.id]?.cacheNote}
+                      </p>
+                    )}
+                  </>
                 )}
                 {selected.installed && !selected.running && !updates[selected.id]?.hasUpdate && (
                   <Button variant="secondary" className="w-full" onClick={() => void launcher.startInstall(selected.id, true)}>

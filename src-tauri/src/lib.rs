@@ -66,6 +66,7 @@ pub fn run() {
             shared::cache_report_cmd,
             shared::shared_saves,
             shared::enable_shared_saves,
+            shared::refresh_save_copy,
             commands::install_runner,
             commands::install_runtimes,
             commands::cancel_install,

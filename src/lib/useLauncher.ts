@@ -440,23 +440,35 @@ export function useLauncher() {
         for (const item of list) map[item.id] = item;
         setUpdates(map);
         const available = list.filter((item) => item.hasUpdate).length;
+        // A runner whose release list could not be read is not "up to date":
+        // a DMCA-blocked or moved repo answers with an error instead of tags.
+        const failures = list.filter((item) => !!item.error);
+        const nameOf = (id: string) => boot?.runners.find((runner) => runner.id === id)?.name ?? id;
         if (!silent) {
-          toast(
-            available > 0 ? "info" : "success",
-            available > 0
-              ? `${available} update${available === 1 ? "" : "s"} available.`
-              : "Everything is up to date.",
-          );
+          if (available > 0) {
+            toast("info", `${available} update${available === 1 ? "" : "s"} available.`);
+          } else if (failures.length > 0) {
+            toast(
+              "error",
+              `Could not check ${failures.map((item) => nameOf(item.id)).join(", ")}: ${failures[0].error}`,
+            );
+          } else {
+            toast("success", "Everything is up to date.");
+          }
+          if (available > 0 && failures.length > 0) {
+            toast(
+              "error",
+              `${failures.map((item) => nameOf(item.id)).join(", ")} could not be checked: ${failures[0].error}`,
+            );
+          }
         }
-        const failure = list.find((item) => item.error);
-        if (failure?.error && !silent) toast("error", failure.error);
       } catch (error) {
         if (!silent) toast("error", errorText(error));
       } finally {
         setChecking(false);
       }
     },
-    [toast],
+    [toast, boot],
   );
 
   const clearLog = useCallback((id: string) => {

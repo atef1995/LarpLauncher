@@ -35,6 +35,11 @@ pub struct LaunchSpec {
     pub exe_x: String,
     /// Arguments template. Supports {game_exe}, {game_dir}, {console}.
     pub args: String,
+    /// The package reads its game folder from a `game-dir.txt` beside it, even
+    /// when the entry point is an executable (larp-more-better's launcher
+    /// resolves the title from that file before `--play`).
+    #[serde(default)]
+    pub game_dir_file: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -45,6 +50,12 @@ pub struct RunnerProfile {
     pub tagline: String,
     /// "owner/repo" on GitHub.
     pub repo: String,
+    /// Repository URL of a Gitea/Forgejo mirror of `repo` (larpcity's releases
+    /// live on `https://git.larpcity.xyz/larpcity/larp` now). Tried when GitHub
+    /// refuses the repository — a DMCA block answers HTTP 451, so the card would
+    /// otherwise claim it cannot see any release.
+    #[serde(default)]
+    pub mirror: String,
     pub kind: Kind,
     /// Substrings that must appear in the release asset name.
     /// Alternatives are separated by '|', and each alternative by ','.
@@ -166,6 +177,20 @@ mod tests {
         assert_eq!(p.entry_point("x"), "series-x.cmd");
         assert_eq!(p.entry_point("s"), "series-s.cmd");
         assert_eq!(p.entry_point("off"), "series-x.cmd");
+    }
+
+    #[test]
+    fn larp_more_better_takes_the_universal_zip() {
+        let p = profile("larp-more-better");
+        let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        assert!(matches("larp-more-better-v0.6.3-universal.zip"));
+        // The release also carries a source archive and a checksum list.
+        assert!(!matches("larp-more-better-v0.6.0-source-58cf4da.zip"));
+        assert!(!matches("larp-more-better-v0.6.3-SHA256SUMS.txt"));
+        assert_eq!(p.entry_point("x"), "larp-launcher.exe");
+        assert_eq!(p.entry_point("s"), "larp-launcher.exe");
+        assert!(p.launch.game_dir_file);
+        assert!(p.strip_root, "the zip wraps everything in one folder");
     }
 
     #[test]

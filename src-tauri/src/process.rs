@@ -68,6 +68,14 @@ pub fn own_launcher(p: &RunnerProfile, dir: &Path) -> bool {
     p.id == "vodka" && dir.join("vodka-launcher.exe").is_file()
 }
 
+/// Packages like larp read their game folder from game-dir.txt: the
+/// `series-*.cmd` wrappers do, and so do exe launchers flagged with
+/// `gameDirFile` (larp-more-better's `larp-launcher.exe --play` resolves the
+/// title from it).
+fn writes_game_dir(p: &RunnerProfile, exe: &Path) -> bool {
+    is_script(exe) || p.launch.game_dir_file
+}
+
 fn launch_entry(p: &RunnerProfile, cfg: &Config, dir: &Path) -> (String, bool) {
     if own_launcher(p, dir) {
         return ("vodka-launcher.exe".to_string(), true);
@@ -146,6 +154,18 @@ pub async fn launch(
         }
     }
 
+    // A fork that refuses links cannot start with a linked save folder: its own
+    // launcher fails on any reparse point inside its install. Replace an earlier
+    // build's junction with a real copy before starting it.
+    if let Err(e) = crate::shared::heal_link(&dir, &p.id) {
+        st.emit_log(
+            app,
+            &p.id,
+            &format!("warning: could not replace the linked save folder: {e}"),
+            "launcher",
+        );
+    }
+
     if !cfg.game_dir.is_empty() && !Path::new(&cfg.game_dir).is_dir() {
         return Err(format!("Game folder not found: {}", cfg.game_dir));
     }
@@ -155,7 +175,7 @@ pub async fn launch(
 
     // Packages like larp read their game folder from game-dir.txt. Writing it here
     // means the user never has to run configure.cmd.
-    if is_script(&exe) && !cfg.game_dir.is_empty() {
+    if writes_game_dir(p, &exe) && !cfg.game_dir.is_empty() {
         let marker = dir.join("game-dir.txt");
         let value = cfg.game_dir.trim_end_matches(['\\', '/']);
         // A normal text file: UTF-8, no BOM, one line. larp reads the first line.
@@ -403,6 +423,26 @@ mod tests {
         assert!(!delegated);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn game_dir_txt_is_written_for_launchers_that_read_it() {
+        let more = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "larp-more-better")
+            .expect("larp-more-better profile");
+        // Its Play entry is larp-launcher.exe --play, which resolves the title
+        // from game-dir.txt, so the file has to be written for an exe entry.
+        assert!(writes_game_dir(&more, Path::new("larp-launcher.exe")));
+
+        // Revictory takes the game on its command line and gets no file.
+        let victory = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "revictory")
+            .expect("revictory profile");
+        assert!(!writes_game_dir(&victory, Path::new("victory.exe")));
+        // The series-*.cmd wrappers always read it, whatever the profile says.
+        assert!(writes_game_dir(&victory, Path::new("series-x.cmd")));
     }
 
     #[test]

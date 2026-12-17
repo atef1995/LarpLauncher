@@ -185,7 +185,7 @@ test("shared saves link LarpCity and VODKA folders and keep a backup", async () 
     await adopt(app, "Vodka");
 
     await page.getByRole("tab", { name: "Advanced" }).click();
-    await page.getByRole("button", { name: "Link VODKA to LarpCity" }).click();
+    await page.getByRole("button", { name: "Link runners together" }).click();
     await expect(page.getByText("Linked", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     expect(fs.existsSync(path.join(larp, "data", "7952987A"))).toBe(true);

@@ -44,6 +44,8 @@ fn name_hint(dir: &Path) -> &'static str {
         .to_lowercase();
     if name.contains("vodka") {
         "vodka"
+    } else if name.contains("more-better") || name.contains("morebetter") {
+        "larp-more-better"
     } else if name.contains("amd") {
         "larp-amd"
     } else {
@@ -67,6 +69,11 @@ fn detect(dir: &Path) -> Option<(String, String)> {
     // A Vodka folder that only kept the GUI still runs its own launcher.
     if has("vodka-launcher.exe") {
         return Some(("vodka".to_string(), "vodka-launcher.exe".to_string()));
+    }
+    // larp-more-better ships larp-launcher.exe beside series-*.cmd; check it
+    // first so its folder is not adopted as a LarpCity build.
+    if has("larp-launcher.exe") {
+        return Some(("larp-more-better".to_string(), "larp-launcher.exe".to_string()));
     }
     if has("series-x.cmd") || has("series-s.cmd") {
         let entry = if has("series-x.cmd") {
@@ -379,6 +386,23 @@ mod tests {
         for dir in [vodka, gui_only] {
             let _ = fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn detects_larp_more_better_beside_its_own_launcher() {
+        let more = temp("larp-more-better-v0.6.3");
+        fs::write(more.join("larp-launcher.exe"), b"x").unwrap();
+        fs::write(more.join("series-x.cmd"), b"@echo off").unwrap();
+        assert_eq!(
+            detect(&more),
+            Some((
+                "larp-more-better".to_string(),
+                "larp-launcher.exe".to_string()
+            ))
+        );
+        assert_eq!(name_hint(&more), "larp-more-better");
+
+        let _ = fs::remove_dir_all(more);
     }
 
     #[test]
