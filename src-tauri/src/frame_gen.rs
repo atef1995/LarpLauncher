@@ -41,6 +41,10 @@ pub struct FrameGenStatus {
     pub can_install_files: bool,
     /// Where those files would come from, as a runner id (e.g. "larp-nvidia").
     pub files_source: String,
+    /// What to do instead when this package has no enable-dlss-fg.ps1: each
+    /// fork sets frame generation up differently, and "update the runner" is
+    /// only true for an old LarpCity package.
+    pub script_hint: String,
 }
 
 /// The files DLSS frame generation reads, split into the folder they belong to.
@@ -150,6 +154,18 @@ fn files_source(state: &AppState, id: &str, missing: &[String]) -> Option<String
     source
 }
 
+/// What to tell the user when this package ships no enable-dlss-fg.ps1.
+fn setup_hint(id: &str, has_script: bool) -> String {
+    if has_script {
+        return String::new();
+    }
+    match id {
+        "larp-more-better" => "Nothing to install here: larp-more-better's frame generation is built in. It ships its own DLSS and Streamline files, and its launcher or F10 menu picks the generator — MVFG (3x–6x) or FSR (2x). DLSS-G itself is refused by the driver on a 30-series card, so use MVFG.".to_string(),
+        "vodka" => "VODKA installs its own runtimes: use Install runtimes on its card (DLSS, Streamline, MFG), then enable frame generation inside VODKA's launcher.".to_string(),
+        _ => "This install has no enable-dlss-fg.ps1 (an older LarpCity package). Update the runner, then enable.".to_string(),
+    }
+}
+
 fn profile(id: &str) -> Result<(), String> {
     catalog::profiles()
         .into_iter()
@@ -224,7 +240,12 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
     let hw = hardware::detect_cached(false);
     let unlocked_tier = hw.gpu_vendor == "nvidia" && hardware::is_rtx(&hw.gpu);
     let gen20_30 = hardware::is_rtx20_or_30(&hw.gpu);
-    let reason = if unlocked_tier && gen20_30 {
+    let reason = if id == "larp-more-better" {
+        format!(
+            "{} detected: frame generation is built into this fork — pick MVFG (3x–6x) or FSR (2x) in its launcher or the F10 menu. DLSS-G itself is not available on 30-series cards.",
+            hw.gpu
+        )
+    } else if unlocked_tier && gen20_30 {
         format!(
             "{} detected: DLSS frame generation needs Streamline plus the MFG unlocker on this card.",
             hw.gpu
@@ -250,6 +271,7 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
         .find(|path| path.is_file());
 
     let enabled = streamline && unlocker && launcher_hooks;
+    let script_hint = setup_hint(id, script.is_some());
     let missing = missing_frame_gen_files(&install);
     let files_source = if missing.is_empty() {
         None
@@ -276,6 +298,7 @@ fn collect(state: &AppState, id: &str) -> FrameGenStatus {
         can_install_files: !missing.is_empty() && files_source.is_some(),
         files_source: files_source.unwrap_or_default(),
         missing_files: missing,
+        script_hint,
     }
 }
 
@@ -578,6 +601,20 @@ mod tests {
         assert_eq!(destination(&install, "dlss"), install.join("dlss"));
 
         let _ = std::fs::remove_dir_all(&install);
+    }
+
+    #[test]
+    fn setup_hints_name_the_fork_not_the_update() {
+        // A package that ships the script needs no hint.
+        assert_eq!(setup_hint("larp-nvidia", true), "");
+        // larp-more-better has frame generation built in; nothing to install.
+        let more = setup_hint("larp-more-better", false);
+        assert!(more.contains("built in"), "{more}");
+        assert!(more.contains("MVFG"), "{more}");
+        // VODKA fetches its own runtimes from its launcher.
+        assert!(setup_hint("vodka", false).contains("Install runtimes"));
+        // Only an old LarpCity package is out of date.
+        assert!(setup_hint("larp-nvidia", false).contains("Update the runner"));
     }
 
     #[test]

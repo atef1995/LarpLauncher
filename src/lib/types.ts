@@ -235,6 +235,8 @@ export type FrameGenStatus = {
   canInstallFiles: boolean;
   /** Runner id the missing files would be copied from. */
   filesSource: string;
+  /** What to do instead when the package has no enable-dlss-fg.ps1 ("" when it has one). */
+  scriptHint: string;
 };
 
 export type ForeignInstall = {

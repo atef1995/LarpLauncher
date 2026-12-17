@@ -159,10 +159,8 @@ export function FrameGenDialog({
                 between presents match the frame time, the card is not gaining from it — revert and use MVFG 2x instead.
               </p>
             )}
-            {!data.enabled && data.eligible && !data.canEnable && (
-              <p className="text-[11.5px] leading-5 text-amber/90">
-                This install has no enable-dlss-fg.ps1 (the older package predates it). Update the runner, then enable.
-              </p>
+            {data.scriptHint && (
+              <p className="text-[11.5px] leading-5 text-amber/90">{data.scriptHint}</p>
             )}
             {!data.dlssFiles && (
               <div className="rounded-lg border border-amber/25 bg-amber/[0.06] px-3 py-2 text-[11.5px] leading-5 text-amber/90">
