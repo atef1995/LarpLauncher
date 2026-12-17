@@ -16,7 +16,7 @@
  *   - the release workflow runs on the tag, so the tag must not exist yet.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -32,6 +32,7 @@ const VERSION_FILES = [
   "src-tauri/Cargo.toml",
   "src-tauri/Cargo.lock",
   "src-tauri/tauri.conf.json",
+  "CHANGELOG.md",
 ];
 
 // ---------------------------------------------------------------- plumbing
@@ -197,8 +198,63 @@ function preflight(version, tag, flags) {
   console.log(`   ${current} → ${c.green(version)} on master, tree clean`);
 }
 
+/**
+ * Reads the CHANGELOG section for a version, or writes one from the commit
+ * subjects since the previous tag. The section is what the GitHub release
+ * shows, so it is never a generic "Release x.y.z" body.
+ */
+function ensureNotes(version, flags) {
+  step(`Patch notes for ${version}`);
+  const file = path.join(root, "CHANGELOG.md");
+  const before = existsSync(file) ? readFileSync(file, "utf8") : "# Changelog\n";
+  const existing = section(before, version);
+  if (existing) {
+    console.log(c.dim(`   using the CHANGELOG.md section (${existing.split("\n").length} lines)`));
+    return existing;
+  }
+
+  const previous = capture("git", ["describe", "--tags", "--abbrev=0", "--match", "v*"]).trim();
+  const range = previous ? `${previous}..HEAD` : "HEAD";
+  const subjects = capture("git", ["log", "--no-merges", "--format=%s", range])
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^Release \d/.test(line) && !/^Merge /.test(line));
+  if (!subjects.length) fail(`No commits since ${previous || "the start"} to turn into notes.`);
+  const generated = [
+    `## [${version}] - ${new Date().toISOString().slice(0, 10)}`,
+    "",
+    "### Changed",
+    ...subjects.map((line) => `- ${line}`),
+    "",
+  ].join("\n");
+  if (flags.dryRun) {
+    console.log(c.dim("   (dry run) would add:"));
+    console.log(generated.replace(/^/gm, "     "));
+    return generated;
+  }
+  // Keep the newest-first order: the new section goes under `## [Unreleased]`.
+  const anchor = before.indexOf("## [Unreleased]");
+  const insertAt = anchor === -1 ? before.indexOf("\n## [") + 1 : before.indexOf("\n", before.indexOf("## [Unreleased]")) + 1;
+  const next =
+    insertAt > 0
+      ? `${before.slice(0, insertAt)}\n${generated}\n${before.slice(insertAt)}`
+      : `${before.trimEnd()}\n\n${generated}\n`;
+  writeFileSync(file, next);
+  console.log(c.dim(`   wrote a ${subjects.length}-item section from ${range}`));
+  return generated;
+}
+
+/** The `## [version]` block, trimmed, or undefined. */
+function section(changelog, version) {
+  const start = changelog.indexOf(`## [${version}]`);
+  if (start === -1) return undefined;
+  const rest = changelog.slice(start);
+  const next = rest.slice(3).search(/^## \[/m);
+  return rest.slice(0, next === -1 ? rest.length : next + 3).trim();
+}
+
 function bumpVersions(version, flags) {
-  step(`Bumping the version to ${version} in ${VERSION_FILES.length} files`);
+  step(`Bumping the version to ${version} in ${VERSION_FILES.length - 1} files`);
   const edits = [
     ["package.json", /"version":\s*"[^"]+"/, `"version": "${version}"`],
     ["src-tauri/tauri.conf.json", /"version":\s*"[^"]+"/, `"version": "${version}"`],
@@ -275,7 +331,7 @@ function verify(flags) {
   }
 }
 
-function commitAndTag(version, tag, flags) {
+function commitAndTag(version, tag, notes, flags) {
   step(`Committing and tagging ${tag}`);
   const status = flags.dryRun ? { stdout: "" } : run("git", ["status", "--porcelain"], { capture: true });
   const changed = (status.stdout ?? "")
@@ -295,10 +351,10 @@ function commitAndTag(version, tag, flags) {
 
   run("git", ["add", ...VERSION_FILES], { dryRun: flags.dryRun });
   run("git", ["commit", "-m", `Release ${version}`], { dryRun: flags.dryRun });
-  run("git", ["tag", "-a", tag, "-m", `Larp Launcher ${tag}`], { dryRun: flags.dryRun });
+  run("git", ["tag", "-a", tag, "-m", notes || `Larp Launcher ${tag}`], { dryRun: flags.dryRun });
 }
 
-function pushAndWait(tag, flags) {
+function pushAndWait(tag, notes, flags) {
   if (flags.noPush) {
     console.log(`\n${c.amber("▸")} --no-push: ${tag} is committed and tagged locally.`);
     console.log(c.dim(`   git push origin master && git push origin ${tag}`));
@@ -318,7 +374,32 @@ function pushAndWait(tag, flags) {
   console.log(c.dim(`   ${url}`));
   waitForRunFinish(runId, url);
   waitForPublishedRelease(tag);
+  if (notes) publishNotes(tag, notes);
   console.log(`\n${c.green("✓")} ${tag} is published: https://github.com/atef1995/LarpLauncher/releases/tag/${tag}`);
+}
+
+/// Replaces the workflow's placeholder body with the CHANGELOG section, then
+/// reads the release back so a silent `gh` failure cannot pass as success.
+function publishNotes(tag, notes) {
+  step("Publishing the patch notes to the release");
+  const file = path.join(root, `.release-notes-${tag}.md`);
+  writeFileSync(file, `${notes}\n`);
+  try {
+    gh(["release", "edit", tag, "--notes-file", file], { capture: true });
+  } finally {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* nothing left behind */
+    }
+  }
+  const body = JSON.parse(
+    gh(["release", "view", tag, "--json", "body"], { capture: true }).stdout || "{}",
+  ).body;
+  if (!body || !body.includes(`## [`)) {
+    fail(`The release body for ${tag} does not carry the patch notes (got: ${body || "empty"}).`);
+  }
+  console.log(`   ${c.green("release body")} ${notes.split("\n")[0]} … ${body.length} chars`);
 }
 
 function waitForWorkflowRun(tag) {
@@ -425,11 +506,12 @@ const tag = `v${version}`;
 
 console.log(c.bold(`\nReleasing ${tag}${flags.dryRun ? " (dry run)" : ""}`));
 preflight(version, tag, flags);
+const notes = ensureNotes(version, flags);
 bumpVersions(version, flags);
 updateLockfiles(flags);
 checkVersions(version, flags);
 verify(flags);
-commitAndTag(version, tag, flags);
-pushAndWait(tag, flags);
+commitAndTag(version, tag, notes, flags);
+pushAndWait(tag, notes, flags);
 if (flags.localInstall) installLocally(version, flags);
 console.log(`\n${c.green("Done")}\n`);
