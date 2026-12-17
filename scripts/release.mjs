@@ -239,7 +239,7 @@ function ensureNotes(version, flags) {
     insertAt > 0
       ? `${before.slice(0, insertAt)}\n${generated.trimEnd()}\n\n${before
           .slice(insertAt)
-          .replace(/^\n+/, "")}`
+          .replace(/^(?:\r?\n)+/, "")}`
       : `${before.trimEnd()}\n\n${generated.trimEnd()}\n`;
   writeFileSync(file, next);
   console.log(c.dim(`   wrote a ${subjects.length}-item section from ${range}`));
