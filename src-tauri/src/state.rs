@@ -55,6 +55,8 @@ pub struct AppState {
     /// Where runners/ and downloads/ live (may be on another drive).
     pub data_root: Mutex<PathBuf>,
     pub client: reqwest::Client,
+    /// Cache + token gate for every api.github.com read (see `github.rs`).
+    pub github: crate::github::Github,
     pub config: Mutex<Config>,
     pub records: Mutex<HashMap<String, RunnerRecord>>,
     pub runtime: Mutex<HashMap<String, Runtime>>,
@@ -163,6 +165,7 @@ impl AppState {
             root,
             data_root: Mutex::new(data_root),
             client,
+            github: crate::github::Github::new(),
             config: Mutex::new(config),
             records: Mutex::new(records),
             runtime: Mutex::new(HashMap::new()),
@@ -209,6 +212,13 @@ impl AppState {
 
     pub fn config_snapshot(&self) -> Config {
         self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// A JSON document from api.github.com: cached, ETag-revalidated, and
+    /// authenticated when the user pasted a token in Settings.
+    pub async fn github_json(&self, url: &str) -> Result<String, crate::github::GhError> {
+        let token = self.config_snapshot().github_token;
+        self.github.get_json(&self.client, url, Some(&token)).await
     }
 
     pub fn save_config(&self) -> Result<(), String> {

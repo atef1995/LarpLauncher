@@ -6,6 +6,14 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+### Added
+- The GitHub API budget is no longer a dead end: an optional token in Settings → Advanced
+  (no scopes needed for public repositories) raises it from 60 to 5 000 requests an hour, and
+  every read (`/rate_limit`-backed update check, runner release lists, mod stats) goes through
+  one gate that caches for ten minutes and revalidates with `ETag`, which GitHub does not
+  charge against the limit. A 403 with the quota gone now says how long until it resets and
+  keeps showing the last known releases instead of an error.
+
 ## [0.4.2] - 2026-12-17
 
 ### Added

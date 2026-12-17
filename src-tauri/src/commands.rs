@@ -506,7 +506,7 @@ pub async fn check_updates(state: State<'_, AppState>) -> Result<Vec<UpdateInfo>
     for p in catalog::profiles() {
         let record = state.record(&p.id);
         let installed = on_disk_tag(&state, &p.id, &record);
-        match install::latest_tag(&state.client, &p).await {
+        match install::latest_tag(&state, &p).await {
             Ok(Some((tag, cache_note))) => out.push(UpdateInfo {
                 has_update: update_available(&tag, &installed),
                 id: p.id,

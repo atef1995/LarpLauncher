@@ -145,17 +145,15 @@ struct GhRepo {
     created_at: String,
 }
 
-async fn fetch_stats(client: &reqwest::Client, repo: &str) -> Result<ModStats, String> {
-    let resp = client
-        .get(format!("https://api.github.com/repos/{repo}"))
-        .header("Accept", "application/vnd.github+json")
-        .send()
+async fn fetch_stats(state: &AppState, repo: &str) -> Result<ModStats, String> {
+    let body = state
+        .github_json(&format!("https://api.github.com/repos/{repo}"))
         .await
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("GitHub returned HTTP {} for {repo}.", resp.status()));
-    }
-    let repo = resp.json::<GhRepo>().await.map_err(|e| e.to_string())?;
+        .map_err(|error| match error {
+            crate::github::GhError::NotFound => format!("GitHub has no repository {repo}."),
+            other => other.message(),
+        })?;
+    let repo: GhRepo = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     Ok(ModStats {
         stars: repo.stargazers_count,
         created: repo.created_at,
@@ -177,7 +175,7 @@ pub async fn collect_stats(st: &AppState, refresh: bool) -> StatsCache {
         if p.repo.is_empty() {
             continue;
         }
-        if let Ok(stats) = fetch_stats(&st.client, &p.repo).await {
+        if let Ok(stats) = fetch_stats(&st, &p.repo).await {
             cache.mods.insert(p.id.clone(), stats);
         }
     }
@@ -627,7 +625,7 @@ async fn install_one(
     root: &Path,
 ) -> Result<String, String> {
     let (tag, asset) = crate::install::resolve_asset(
-        &st.client,
+        st,
         &profile.repo,
         &profile.asset_include,
         &profile.asset_exclude,

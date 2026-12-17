@@ -14,6 +14,8 @@ export type Config = {
   /** Remembered parent folder for custom installs; empty = the data folder. */
   installParent: string;
   reducedMotion: boolean;
+  /** Optional GitHub token: 60 → 5 000 API requests an hour. */
+  githubToken: string;
   /** The first-run tour was finished or skipped. */
   onboardingDone: boolean;
 };

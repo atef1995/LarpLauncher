@@ -643,6 +643,19 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                 />
               </Field>
 
+              <Field
+                label="GitHub token (optional)"
+                hint="Anonymous GitHub API calls are capped at 60 an hour per IP, shared by every app on the machine. A personal access token needs no scopes for public repositories and raises that to 5 000, so update and mod checks stop running out."
+              >
+                <Input
+                  className="font-mono text-xs"
+                  type="password"
+                  value={form.githubToken}
+                  placeholder="ghp_… / github_pat_…"
+                  onChange={(event) => update({ githubToken: event.target.value })}
+                />
+              </Field>
+
               <ToggleRow
                 title="Check for updates on start"
                 description="Asks GitHub once when the launcher opens."

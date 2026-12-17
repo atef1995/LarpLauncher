@@ -127,27 +127,20 @@ pub async fn app_update(state: State<'_, AppState>) -> Result<AppUpdate, String>
         });
     }
     let url = format!("https://api.github.com/repos/{APP_REPO}/releases/latest");
-    let response = state
-        .client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| format!("check for updates: {e}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        // Offline or rate-limited: the app keeps working, the badge just stays away.
-        let reason = if status.as_u16() == 404 {
-            "no release published yet".to_string()
-        } else {
-            format!("GitHub returned HTTP {}", status.as_u16())
-        };
-        return Ok(AppUpdate::none(now, Some(reason)));
-    }
-    let release: GhRelease = response
-        .json()
-        .await
-        .map_err(|e| format!("read release: {e}"))?;
+    let body = match state.github_json(&url).await {
+        Ok(body) => body,
+        // Offline or rate-limited: the app keeps working, the badge just stays
+        // away and the reason is shown in Settings.
+        Err(error) => {
+            let reason = match error {
+                crate::github::GhError::NotFound => "no release published yet".to_string(),
+                other => other.message(),
+            };
+            return Ok(AppUpdate::none(now, Some(reason)));
+        }
+    };
+    let release: GhRelease =
+        serde_json::from_str(&body).map_err(|e| format!("read release: {e}"))?;
     Ok(preview(&release, now))
 }
 

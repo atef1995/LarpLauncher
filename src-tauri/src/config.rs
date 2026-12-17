@@ -34,6 +34,9 @@ pub struct Config {
     pub reduced_motion: bool,
     /// The first-run tour was finished or skipped.
     pub onboarding_done: bool,
+    /// Optional GitHub personal access token (no scopes needed for public
+    /// repositories). Raises the API budget from 60 to 5 000 requests an hour.
+    pub github_token: String,
 }
 
 impl Default for Config {
@@ -51,6 +54,7 @@ impl Default for Config {
             install_parent: String::new(),
             reduced_motion: false,
             onboarding_done: false,
+            github_token: String::new(),
         }
     }
 }
@@ -69,6 +73,7 @@ pub struct SettingsPatch {
     pub selected_runner: Option<String>,
     pub reduced_motion: Option<bool>,
     pub onboarding_done: Option<bool>,
+    pub github_token: Option<String>,
 }
 
 impl Config {
@@ -113,6 +118,9 @@ impl Config {
         }
         if let Some(v) = patch.onboarding_done {
             self.onboarding_done = v;
+        }
+        if let Some(v) = patch.github_token {
+            self.github_token = v.trim().to_string();
         }
     }
 }

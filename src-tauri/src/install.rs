@@ -70,26 +70,15 @@ async fn fetch_mirror(client: &reqwest::Client, base: &str) -> Result<Vec<GhRele
         .map_err(|e| format!("could not read the release list from {base}: {e}"))
 }
 
-pub async fn fetch_github(client: &reqwest::Client, repo: &str) -> Result<Vec<GhRelease>, String> {
+pub async fn fetch_github(state: &AppState, repo: &str) -> Result<Vec<GhRelease>, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
-    let resp = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| format!("could not reach GitHub: {e}"))?;
-    if resp.status().as_u16() == 404 {
-        return Err(format!("Repository {repo} was not found (or it has no releases)."));
-    }
-    if resp.status().as_u16() == 403 {
-        return Err("GitHub rate limit reached. Try again in a few minutes.".to_string());
-    }
-    if !resp.status().is_success() {
-        return Err(format!("GitHub returned HTTP {} for {repo}.", resp.status()));
-    }
-    resp.json::<Vec<GhRelease>>()
-        .await
-        .map_err(|e| format!("could not read the release list: {e}"))
+    let body = state.github_json(&url).await.map_err(|error| match error {
+        crate::github::GhError::NotFound => {
+            format!("Repository {repo} was not found (or it has no releases).")
+        }
+        other => other.message(),
+    })?;
+    serde_json::from_str(&body).map_err(|e| format!("could not read the release list: {e}"))
 }
 
 fn find_asset(releases: &[GhRelease], include: &str, exclude: &str) -> Option<(String, GhAsset)> {
@@ -116,12 +105,12 @@ fn find_asset(releases: &[GhRelease], include: &str, exclude: &str) -> Option<(S
 /// Newest asset of `repo` whose name matches. Used by the mod catalog, which has
 /// no `RunnerProfile`; the policy is identical (stable first, then pre-release).
 pub async fn resolve_asset(
-    client: &reqwest::Client,
+    state: &AppState,
     repo: &str,
     include: &str,
     exclude: &str,
 ) -> Result<(String, GhAsset), String> {
-    let releases = fetch_github(client, repo).await?;
+    let releases = fetch_github(state, repo).await?;
     find_asset(&releases, include, exclude).ok_or_else(|| {
         format!(
             "None of the releases of {repo} contains a file matching \"{include}\". The project may have renamed its assets."
@@ -132,13 +121,13 @@ pub async fn resolve_asset(
 /// Release list for a runner: GitHub first, then the runner's mirror when
 /// GitHub refuses the repository (a DMCA block answers HTTP 451) or it is gone.
 pub async fn fetch_releases(
-    client: &reqwest::Client,
+    state: &AppState,
     p: &RunnerProfile,
 ) -> Result<Vec<GhRelease>, String> {
-    match fetch_github(client, &p.repo).await {
+    match fetch_github(state, &p.repo).await {
         Ok(releases) => Ok(releases),
         Err(github) if p.mirror.trim().is_empty() => Err(github),
-        Err(github) => fetch_mirror(client, &p.mirror)
+        Err(github) => fetch_mirror(&state.client, &p.mirror)
             .await
             .map_err(|mirror| format!("{github} The mirror {} failed too: {mirror}", p.mirror)),
     }
@@ -189,13 +178,13 @@ pub fn cache_note(body: &str) -> String {
 /// The newest tag that actually carries an asset this runner can install, with
 /// that release's own shader-cache note (empty when it says nothing about it).
 pub async fn latest_tag(
-    client: &reqwest::Client,
+    state: &AppState,
     p: &RunnerProfile,
 ) -> Result<Option<(String, String)>, String> {
     if p.repo.is_empty() {
         return Ok(None);
     }
-    let releases = fetch_releases(client, p).await?;
+    let releases = fetch_releases(state, p).await?;
     let tag = if p.kind == Kind::Source {
         releases
             .iter()
@@ -320,7 +309,7 @@ async fn install_release(
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     st.emit_log(app, &p.id, "Looking up the newest release…", "launcher");
-    let releases = fetch_releases(&st.client, p).await?;
+    let releases = fetch_releases(st, p).await?;
     if releases.is_empty() {
         return Err(format!("{} has no published releases yet.", p.repo));
     }

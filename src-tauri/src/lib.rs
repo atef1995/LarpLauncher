@@ -4,6 +4,7 @@ mod config;
 mod crash;
 mod frame_gen;
 mod hardware;
+mod github;
 mod install;
 mod driver_cache;
 mod migrate;
