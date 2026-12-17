@@ -155,10 +155,20 @@ larp-more-better is also a `release_zip`, but one universal zip per tag
 title, verifies the build and applies its pre-flight checks, then starts the game without a
 window of its own — the same entry its Steam shortcuts use. That launcher reads the game
 folder from `game-dir.txt` even though the entry is an `.exe`, which is what
-`"gameDirFile": true` tells the launcher to write. Series S and the hardware presets are
-picked inside `larp-launcher.exe` (or `series-s.cmd` / `series-x.cmd`, which force one
-preset each and are therefore not used for Play); `BUILD.txt` carries a `version=` line and
-that, not its prose first line, is what the card shows and compares.
+`"gameDirFile": true` tells the launcher to write. It takes the console preset from
+`options.ini` (`console = series-s`), which `"consoleIni": true` makes this launcher write
+before every start — the `series-s.cmd` / `series-x.cmd` wrappers force one preset each and
+skip the package's checks, so they are not used for Play. `BUILD.txt` carries a `version=`
+line and that, not its prose first line, is what the card shows and compares.
+
+The Series S/X toggle in Home therefore changes the game for that fork too, and the hardware
+recommendation applies to any installed runner: each key is written into the ini that runner
+actually keeps it in — `options.ini` for frame_rate/stream_budget/kept_textures/console, the
+title's `data\<title id>\settings.ini` for texture_detail, upscaler, frame_generator,
+frame_generation, nvapi_cvv and keep_graphics_pipelines — and a key a package does not expose
+(VODKA has no `stream_budget`) is reported instead of silently dropped. The recommended
+generator follows the card: `dlss` on 40/50-series, `mvfg` on 20/30-series (the driver refuses
+DLSS-G there), `fsr` on Radeon and Arc.
 
 VODKA's zip ships no D3D12/DLSS/SDL3 files: VODKA fetches them on demand. The card's menu has
 **Install runtimes**, which runs the shipped `scripts\get-runtimes.ps1` (D3D12, DLSS,
