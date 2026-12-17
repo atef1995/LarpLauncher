@@ -71,7 +71,8 @@
     "launch": {
       "exe": "larp-launcher.exe",
       "args": "--play",
-      "gameDirFile": true
+      "gameDirFile": true,
+      "consoleIni": true
     },
     "preserve": [
       "data",

@@ -76,6 +76,29 @@ fn writes_game_dir(p: &RunnerProfile, exe: &Path) -> bool {
     is_script(exe) || p.launch.game_dir_file
 }
 
+/// Points an exe-entry fork at the console preset the user chose. Returns true
+/// when `options.ini` was written; `.cmd` entries take the console on their
+/// command line and are left alone.
+pub fn write_console(dir: &Path, p: &RunnerProfile, console_mode: &str) -> bool {
+    if !p.launch.console_ini {
+        return false;
+    }
+    let options = dir.join("options.ini");
+    if !options.is_file() {
+        return false;
+    }
+    let value = if console_mode.eq_ignore_ascii_case("s") {
+        "series-s"
+    } else {
+        "series-x"
+    };
+    let Ok(text) = std::fs::read_to_string(&options) else {
+        return false;
+    };
+    let (next, _) = crate::util::set_ini_value(&text, "console", value);
+    next != text && crate::util::atomic_write(&options, next.as_bytes()).is_ok()
+}
+
 fn launch_entry(p: &RunnerProfile, cfg: &Config, dir: &Path) -> (String, bool) {
     if own_launcher(p, dir) {
         return ("vodka-launcher.exe".to_string(), true);
@@ -182,6 +205,24 @@ pub async fn launch(
         if let Err(e) = std::fs::write(&marker, format!("{value}\r\n")) {
             st.emit_log(app, &p.id, &format!("Could not write game-dir.txt: {e}"), "launcher");
         }
+    }
+
+    // An exe-entry fork (larp-more-better) takes the console preset from
+    // options.ini: write the user's Series S/X choice before every start.
+    if write_console(&dir, p, &cfg.console_mode) {
+        st.emit_log(
+            app,
+            &p.id,
+            &format!(
+                "options.ini: console = series-{}",
+                if cfg.console_mode.eq_ignore_ascii_case("s") {
+                    "s"
+                } else {
+                    "x"
+                }
+            ),
+            "launcher",
+        );
     }
 
     // The GUI launcher takes no command line; it starts the title itself.
@@ -403,6 +444,39 @@ mod tests {
             .into_iter()
             .find(|p| p.id == "vodka")
             .expect("vodka profile")
+    }
+
+    #[test]
+    fn exe_entry_runners_get_the_console_from_options_ini() {
+        let dir = std::env::temp_dir().join(format!("ll-console-ini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("options.ini"), "frame_rate = menu\r\n").unwrap();
+
+        // larp-more-better reads the console from options.ini because Play is an exe.
+        let more = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "larp-more-better")
+            .unwrap();
+        assert!(more.launch.console_ini);
+        assert!(write_console(&dir, &more, "s"));
+        assert!(std::fs::read_to_string(dir.join("options.ini"))
+            .unwrap()
+            .contains("console = series-s"));
+        // Flipping back is a rewrite, not an append.
+        assert!(write_console(&dir, &more, "x"));
+        let text = std::fs::read_to_string(dir.join("options.ini")).unwrap();
+        assert!(text.contains("console = series-x"));
+        assert_eq!(text.matches("console =").count(), 1);
+
+        // The .cmd-entry forks take the console on their command line; untouched.
+        let larp = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "larp-nvidia")
+            .unwrap();
+        assert!(!write_console(&dir, &larp, "s"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

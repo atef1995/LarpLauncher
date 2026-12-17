@@ -40,6 +40,11 @@ pub struct LaunchSpec {
     /// resolves the title from that file before `--play`).
     #[serde(default)]
     pub game_dir_file: bool,
+    /// The package reads its console preset (`series-s` / `series-x`) from
+    /// `options.ini` instead of a `.cmd` entry point (larp-more-better's
+    /// `larp-launcher.exe --play`, `launch.rs:313` upstream).
+    #[serde(default)]
+    pub console_ini: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
