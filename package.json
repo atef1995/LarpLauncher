@@ -12,7 +12,8 @@
     "app:dev": "tauri dev",
     "app:build": "tauri build",
     "e2e:build": "npm run build && tauri build --debug --no-bundle",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.4",

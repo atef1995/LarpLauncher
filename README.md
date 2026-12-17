@@ -426,27 +426,34 @@ includes it must also be licensed under the GPL-3.0 and make its complete source
 available. Forks cannot be turned into closed-source products. The source of this project
 lives at <https://github.com/atef1995/LarpLauncher>.
 
-## Releasing (GitHub Actions)
+## Releasing
 
-`.github/workflows/release.yml` builds the Windows NSIS installer and attaches it to a
-**draft** GitHub release when a `v*` tag is pushed:
+One command does the repetitive part — bump, lockfiles, checks, commit, tag, push, wait for
+the workflow, verify the published assets:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+npm run release 0.4.1                 # cut it
+npm run release 0.4.1 -- --dry-run    # print every command, change nothing
+npm run release 0.4.1 -- --no-push    # rehearse locally (bump, test, commit, tag)
+npm run release 0.4.1 -- --e2e        # also run the Playwright suite first
+npm run release 0.4.1 -- --local-install   # afterwards rebuild + reinstall the app here
 ```
 
-Actions → *release* → **Run workflow** builds the same installer without creating a release
-and uploads it as a workflow artifact. Before tagging, keep the version in step in
-`package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (Tauri uses the conf's
-version for the bundle) and commit `src-tauri/Cargo.lock`, which the workflow builds with
-`--locked`.
+`scripts/release.mjs` refuses to go on unless: you are on `master` with a clean tree and
+nothing to pull, the version is greater than the current one and the tag does not exist yet,
+`gh` is authenticated, only version files are staged, all five version carriers agree
+(`package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`,
+`src-tauri/tauri.conf.json`), and `cargo test --locked` plus the UI build pass. It then
+waits for `release.yml` on the tag and checks the release left draft with the installer, its
+`.sig` and `latest.json` (the file the in-app updater reads).
 
-`.github/workflows/ci.yml` runs on every push to `main` and on pull requests: `npm ci`,
-`tsc --noEmit && vite build`, and the Rust test suite. The release job runs the same checks
-before it builds.
+Under the hood `.github/workflows/release.yml` builds the Windows NSIS installer on the `v*`
+tag and publishes the release; Actions → *release* → **Run workflow** builds the same
+installer without creating a release. Neither the installer nor the updates are code-signed,
+so SmartScreen warns on first run of a downloaded copy; signing needs a certificate wired
+into `tauri.conf.json → bundle.windows.certificateThumbprint`.
 
-The installer is not code-signed, so SmartScreen warns on first run of a downloaded copy;
-signing would need a Windows code-signing certificate wired into
-`tauri.conf.json → bundle.windows.certificateThumbprint`.
+`.github/workflows/ci.yml` runs on every push to `master` and on pull requests: `npm ci`,
+`tsc --noEmit && vite build`, and the Rust test suite. CI runs on pushes only — it does not
+run on pull requests' branches, so "no checks" on a PR is normal.
 
