@@ -213,6 +213,24 @@ function ensureNotes(version, flags) {
     return existing;
   }
 
+  // Hand-written notes under `## [Unreleased]` become this version's section:
+  // promote the heading instead of regenerating from commit subjects.
+  const pending = unreleased(before);
+  if (pending) {
+    const date = new Date().toISOString().slice(0, 10);
+    const promoted = before.replace(
+      "## [Unreleased]",
+      `## [Unreleased]\n\n## [${version}] - ${date}`,
+    );
+    if (flags.dryRun) {
+      console.log(c.dim(`   (dry run) would promote the Unreleased section`));
+      return section(promoted, version) ?? pending;
+    }
+    writeFileSync(file, promoted);
+    console.log(c.dim(`   promoted the Unreleased section to ${version}`));
+    return section(promoted, version) ?? pending;
+  }
+
   const previous = capture("git", ["describe", "--tags", "--abbrev=0", "--match", "v*"]).trim();
   const range = previous ? `${previous}..HEAD` : "HEAD";
   const subjects = capture("git", ["log", "--no-merges", "--format=%s", range])
@@ -253,6 +271,17 @@ function section(changelog, version) {
   const rest = changelog.slice(start);
   const next = rest.slice(3).search(/^## \[/m);
   return rest.slice(0, next === -1 ? rest.length : next + 3).trim();
+}
+
+/** The body under `## [Unreleased]`, or undefined when it is empty. */
+function unreleased(changelog) {
+  const heading = "## [Unreleased]";
+  const start = changelog.indexOf(heading);
+  if (start === -1) return undefined;
+  const rest = changelog.slice(start + heading.length);
+  const next = rest.search(/^## \[/m);
+  const body = (next === -1 ? rest : rest.slice(0, next)).trim();
+  return body.length ? body : undefined;
 }
 
 function bumpVersions(version, flags) {
