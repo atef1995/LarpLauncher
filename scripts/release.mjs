@@ -237,8 +237,10 @@ function ensureNotes(version, flags) {
   const insertAt = anchor === -1 ? before.indexOf("\n## [") + 1 : before.indexOf("\n", before.indexOf("## [Unreleased]")) + 1;
   const next =
     insertAt > 0
-      ? `${before.slice(0, insertAt)}\n${generated}\n${before.slice(insertAt)}`
-      : `${before.trimEnd()}\n\n${generated}\n`;
+      ? `${before.slice(0, insertAt)}\n${generated.trimEnd()}\n\n${before
+          .slice(insertAt)
+          .replace(/^\n+/, "")}`
+      : `${before.trimEnd()}\n\n${generated.trimEnd()}\n`;
   writeFileSync(file, next);
   console.log(c.dim(`   wrote a ${subjects.length}-item section from ${range}`));
   return generated;
