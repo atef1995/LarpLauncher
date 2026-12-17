@@ -430,6 +430,50 @@ pub fn recommend(hw: &HardwareInfo) -> Recommendation {
         },
     });
 
+    // DLSS frame generation exists from Ada (40-series) up; a 20/30-series card is
+    // refused by the driver, so the layer's own MVFG is the path there.
+    let generator = if hw.gpu_vendor == "nvidia" && is_rtx40(&hw.gpu) {
+        "dlss"
+    } else if hw.gpu_vendor == "nvidia" && is_rtx(&hw.gpu) {
+        "mvfg"
+    } else {
+        "fsr"
+    };
+    settings.push(RecSetting {
+        file: "settings.ini".into(),
+        key: "frame_generator".into(),
+        value: generator.into(),
+        why: match generator {
+            "dlss" => "This card runs DLSS frame generation natively; 2x is the safe start.".into(),
+            "mvfg" => {
+                "DLSS-G is refused on 20/30-series cards, so the layer's own MVFG generates the frames (up to 6x).".into()
+            }
+            _ => "FSR frame generation runs on this card and needs FSR upscaling.".into(),
+        },
+    });
+    settings.push(RecSetting {
+        file: "settings.ini".into(),
+        key: "frame_generation".into(),
+        value: "2x".into(),
+        why: "2x is the safe start; raise it in the layer's menu once the frame times hold.".into(),
+    });
+    // Small cards keep fewer textures resident; the stream budget alone does not
+    // cover it. Packages that do not ship the key are reported as skipped.
+    settings.push(RecSetting {
+        file: "options.ini".into(),
+        key: "kept_textures".into(),
+        value: if hw.vram_mb >= 12_000 { "default" } else { "1 level down" }.into(),
+        why: "Small cards keep fewer textures resident; the stream budget alone does not cover it.".into(),
+    });
+    // The console preset this tier maps to. Runners whose Play is an .exe read it
+    // from options.ini (the `consoleIni` profiles); .cmd entries ignore the key.
+    settings.push(RecSetting {
+        file: "options.ini".into(),
+        key: "console".into(),
+        value: if console_mode == "s" { "series-s" } else { "series-x" }.into(),
+        why: "The console preset this tier maps to; runners whose Play is an .exe read it from options.ini.".into(),
+    });
+
     Recommendation {
         runner_id: runner_id.to_string(),
         console_mode: console_mode.to_string(),
@@ -457,6 +501,12 @@ pub(crate) fn recommended_upscaler(hw: &HardwareInfo) -> &'static str {
 pub(crate) fn is_rtx20_or_30(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("rtx 20") || name.contains("rtx 30") || name.contains("rtx20") || name.contains("rtx30")
+}
+
+/// Ada and up (RTX 40/50): the cards whose driver offers DLSS frame generation.
+pub(crate) fn is_rtx40(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("rtx 40") || name.contains("rtx 50") || name.contains("rtx40") || name.contains("rtx50")
 }
 
 /// Any RTX card: the unlocker is needed for DLSS-G on 20/30 and lifts the
@@ -629,6 +679,57 @@ mod tests {
             setting(&recommend(&huge), "keep_graphics_pipelines").value,
             "on"
         );
+    }
+
+    #[test]
+    fn the_generator_follows_the_card_generation() {
+        // 40/50-series can run DLSS frame generation; 20/30-series cannot (the
+        // driver refuses it) and use the layer's own MVFG; Radeon and Arc use FSR.
+        let mut rtx40 = hw("nvidia", 16_000);
+        rtx40.gpu = "NVIDIA GeForce RTX 4070".into();
+        assert_eq!(setting(&recommend(&rtx40), "frame_generator").value, "dlss");
+        assert_eq!(
+            setting(&recommend(&rtx40), "frame_generation").value,
+            "2x"
+        );
+
+        let mut rtx30 = hw("nvidia", 8_000);
+        rtx30.gpu = "NVIDIA GeForce RTX 3070".into();
+        assert_eq!(setting(&recommend(&rtx30), "frame_generator").value, "mvfg");
+
+        assert_eq!(
+            setting(&recommend(&hw("amd", 12_000)), "frame_generator").value,
+            "fsr"
+        );
+        assert_eq!(
+            setting(&recommend(&hw("intel", 12_000)), "frame_generator").value,
+            "fsr"
+        );
+    }
+
+    #[test]
+    fn the_recommendation_covers_the_whole_tier_table() {
+        let rec = recommend(&hw("nvidia", 8_000));
+        for key in [
+            "frame_rate",
+            "stream_budget",
+            "kept_textures",
+            "texture_detail",
+            "upscaler",
+            "frame_generator",
+            "frame_generation",
+            "nvapi_cvv",
+            "keep_graphics_pipelines",
+            "console",
+        ] {
+            assert!(
+                rec.settings.iter().any(|item| item.key == key),
+                "missing {key}"
+            );
+        }
+        // Console is part of the recommendation now: a Series S tier must say s.
+        assert_eq!(rec.console_mode, "s");
+        assert_eq!(setting(&rec, "console").value, "series-s");
     }
 
     #[test]
