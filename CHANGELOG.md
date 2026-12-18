@@ -6,6 +6,8 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-18
+
 ### Added
 - Caches a fork writes outside its own folder are visible and movable. larp-more-better defaults
   to `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06` — several gigabytes of shader and asset cache
