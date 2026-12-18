@@ -513,8 +513,12 @@ function installLocally(version, flags) {
   // Run the NSIS installer directly: `/S` is silent, and `cmd /c start /wait` needs
   // quoting that survives neither bash nor spawnSync's shell quoting.
   run(installer, ["/S"], { dryRun: flags.dryRun });
-  run("cmd", ["/c", "start", `""`, `"${process.env.LOCALAPPDATA}\\Larp Launcher\\larp-launcher.exe"`], {
+  // PowerShell's Start-Process takes the path as a single argument, so spaces
+  // need no shell quoting (cmd /c start mangles nested quotes through spawnSync).
+  const app = path.join(process.env.LOCALAPPDATA ?? "", "Larp Launcher", "larp-launcher.exe");
+  run("powershell", ["-NoProfile", "-Command", `Start-Process '${app}'`], {
     dryRun: flags.dryRun,
+    allowFail: true,
   });
   console.log(`   ${c.green("installed")} from ${installer}`);
 }
