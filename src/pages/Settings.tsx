@@ -51,6 +51,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
   const [tab, setTab] = useState("game");
   const [driverCache, setDriverCache] = useState<DriverCache | null>(null);
   const [movingCache, setMovingCache] = useState(false);
+  const [movingStray, setMovingStray] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [copying, setCopying] = useState<string | null>(null);
 
@@ -95,6 +96,54 @@ export function Settings({ launcher }: { launcher: Launcher }) {
     const picked = await api.pickFolder();
     if (picked) await moveCacheTo(picked);
   };
+
+  // A fork that wrote its cache outside its folder (larp-more-better and
+  // %LOCALAPPDATA%\larp-epoch3-frontier): move it beside the runner.
+  const adoptStray = async (id: string) => {
+    setMovingStray(id);
+    try {
+      const report = await api.adoptStrayCache(id);
+      setCacheReport(report);
+      launcher.toast("success", "Cache moved — the runner keeps using it from its new folder.");
+    } catch (error) {
+      launcher.toast("error", errorText(error));
+    } finally {
+      setMovingStray(null);
+    }
+  };
+
+  const straysBlock = cacheReport?.strays.length ? (
+    <div className="space-y-2 border-t border-border/60 pt-2">
+      <p className="text-[11.5px] text-amber">
+        Written outside the runner folder, on the system drive:
+      </p>
+      {cacheReport.strays.map((stray) => (
+        <div key={stray.id} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 text-[11.5px] text-muted-foreground">
+            <span className="text-foreground/90">{stray.label}</span>{" "}
+            <span className="tabular-nums">{bytes(stray.bytes)}</span> at{" "}
+            <span className="break-all font-mono">{stray.path}</span>
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            title={stray.target}
+            loading={movingStray === stray.id}
+            disabled={!!movingStray}
+            onClick={() => void adoptStray(stray.id)}
+          >
+            <FolderInput />
+            Move off C:
+          </Button>
+        </div>
+      ))}
+      <p className="text-[11px] text-muted-foreground">
+        The files are copied beside the runner, checked, and a junction is left behind, so the
+        fork keeps its cache and nothing is recompiled. From then on the launcher points the fork
+        at the new folder on every start.
+      </p>
+    </div>
+  ) : null;
 
   const linkShared = async () => {
     setSharing(true);
@@ -941,7 +990,10 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                   {storageLoading ? "Calculating…" : "Checking…"}
                 </p>
               ) : !cacheReport.path ? (
-                <p className="text-muted-foreground">{cacheReport.note}</p>
+                <div className="space-y-3">
+                  <p className="text-muted-foreground">{cacheReport.note}</p>
+                  {straysBlock}
+                </div>
               ) : (
                 <>
                   <p className="text-muted-foreground">
@@ -974,6 +1026,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                       </p>
                     ))}
                   </div>
+                  {straysBlock}
                   <p className="text-[11.5px] text-muted-foreground">{cacheReport.note}</p>
                 </>
               )}

@@ -266,10 +266,19 @@ pub async fn launch(
     if !cfg.game_dir.is_empty() {
         cmd.env("LARP_GAME_DIR", &cfg.game_dir);
     }
-    // A VODKA folder is portable when `data\` / `cache\` sit beside the
-    // executable; point the runner there unless the user overrode it.
-    if p.id == "vodka" {
-        for (name, sub) in [("LARP_DATA_DIR", "data"), ("LARP_CACHE_DIR", "cache")] {
+    // Portable forks read their folders from the environment, so point them at
+    // the install: that keeps their caches on the runner's drive instead of
+    // %LOCALAPPDATA% on C:.
+    let portable = match p.id.as_str() {
+        "vodka" => Some(vec![("LARP_DATA_DIR", "data"), ("LARP_CACHE_DIR", "cache")]),
+        // Without LARP_CACHE_DIR larp-more-better picks the shared
+        // %LOCALAPPDATA%\larp-epoch3-frontier\cache-v06 (frontier/v06.rs:214),
+        // which is several gigabytes on the system drive.
+        "larp-more-better" => Some(vec![("LARP_CACHE_DIR", "cache-v06")]),
+        _ => None,
+    };
+    if let Some(pairs) = portable {
+        for (name, sub) in pairs {
             let path = dir.join(sub);
             let overridden = cfg
                 .env_overrides

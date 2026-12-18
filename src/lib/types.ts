@@ -63,12 +63,23 @@ export type RunnerCache = {
   dataDir: string;
   dataShared: boolean;
 };
+export type StrayCache = {
+  id: string;
+  label: string;
+  path: string;
+  target: string;
+  bytes: number;
+  runner: string;
+};
+
 export type CacheReport = {
   path: string;
   bytes: number;
   linked: boolean;
   sections: CacheSection[];
   runners: RunnerCache[];
+  /** Caches a fork wrote outside its folder, typically on the system drive. */
+  strays: StrayCache[];
   note: string;
 };
 

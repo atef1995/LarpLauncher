@@ -510,7 +510,9 @@ function installLocally(version, flags) {
     "-Command",
     "Get-Process larp-launcher -ErrorAction SilentlyContinue | Stop-Process -Force",
   ], { dryRun: flags.dryRun, allowFail: true });
-  run("cmd", ["/c", "start", "/wait", `""`, quote(installer), "/S"], { dryRun: flags.dryRun });
+  // Run the NSIS installer directly: `/S` is silent, and `cmd /c start /wait` needs
+  // quoting that survives neither bash nor spawnSync's shell quoting.
+  run(installer, ["/S"], { dryRun: flags.dryRun });
   run("cmd", ["/c", "start", `""`, `"${process.env.LOCALAPPDATA}\\Larp Launcher\\larp-launcher.exe"`], {
     dryRun: flags.dryRun,
   });

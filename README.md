@@ -227,6 +227,15 @@ Three different caches exist and only the first two belong to the launcher:
   GB. Settings → Storage → **NVIDIA shader cache** shows its size and can move it to
   another drive, leaving a junction behind (the cache is regenerable; no saves involved).
 
+Forks can also write a cache *outside* their own folder. larp-more-better does: unless
+`LARP_CACHE_DIR` is already set it picks `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06`
+(`frontier/v06.rs:214` upstream), which is where several gigabytes end up on C:. The launcher
+now pins `LARP_CACHE_DIR` to the runner's own `cache-v06` on every start, and the
+**Shader & pipeline cache** card lists any such stray folder — size, path, owner — with a
+**Move off C:** button. The move copies the files beside the runner, verifies the copy before
+deleting anything, and leaves a junction, so the fork keeps its cache and nothing is
+recompiled on the next start.
+
 Settings → Storage → **Shader & pipeline cache** shows the runner cache every fork writes to,
 its total and per-section sizes with the last write time, and per-runner rows that flag any
 fork whose cache resolves outside it. Compiled pipeline blobs are keyed per build, so the

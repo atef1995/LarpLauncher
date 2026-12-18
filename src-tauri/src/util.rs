@@ -226,7 +226,9 @@ pub fn dir_scan(path: &Path) -> DirScan {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             let Ok(file_type) = entry.file_type() else { continue };
-            if file_type.is_symlink() {
+            // Symlinks and junctions: never follow them (a junction to a cache
+            // on another drive would be counted, or worse, looped).
+            if file_type.is_symlink() || is_reparse(&entry.path()) {
                 continue;
             }
             if file_type.is_dir() {
@@ -239,6 +241,14 @@ pub fn dir_scan(path: &Path) -> DirScan {
         }
     }
     scan
+}
+
+/// True for a junction or symlink: `metadata()` follows those, so ask the link.
+pub fn is_reparse(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_attributes() & 0x400 != 0)
+        .unwrap_or(false)
 }
 
 pub fn dir_size(path: &Path) -> u64 {

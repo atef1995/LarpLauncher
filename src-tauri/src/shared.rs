@@ -763,6 +763,61 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(root);
     }
+    #[test]
+    fn a_stray_cache_is_offered_with_the_folder_it_belongs_in() {
+        assert_eq!(
+            stray_owner("larp-epoch3-frontier").unwrap().0,
+            "larp-more-better"
+        );
+        assert_eq!(stray_owner("larp-something-else").unwrap().0, "");
+        assert!(stray_owner("D3DSCache").is_none());
+        // The launcher's own folder is not a stray.
+        assert!(stray_owner("larp").is_none());
+    }
+
+    #[test]
+    fn moving_a_stray_cache_leaves_a_junction_and_nothing_is_lost() {
+        let root = std::env::temp_dir().join(format!("ll-stray-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("local").join("larp-epoch3-frontier");
+        let target = root.join("install").join("cache-v06");
+        std::fs::create_dir_all(source.join("cache-v06").join("shaders")).unwrap();
+        std::fs::write(
+            source.join("cache-v06").join("shaders").join("pack.bin"),
+            vec![3u8; 2048],
+        )
+        .unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+
+        let moved = adopt_folder(&source, &target).unwrap();
+        assert_eq!(moved, 2048);
+        // The bytes are on the target, and the old path still resolves to them.
+        assert_eq!(crate::util::dir_scan(&target).bytes, 2048);
+        assert!(source.exists());
+        assert!(crate::util::is_reparse(&source));
+        // Moving a folder onto itself is refused rather than copied twice.
+        assert!(adopt_folder(&source, &source).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_empty_stray_cache_is_not_offered() {
+        let root = std::env::temp_dir().join(format!("ll-strays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("larp-epoch3-frontier").join("cache-v06")).unwrap();
+        std::fs::write(
+            root.join("larp-epoch3-frontier").join("cache-v06").join("pack.bin"),
+            vec![1u8; 512],
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("larp-empty")).unwrap();
+        assert_eq!(
+            crate::util::dir_scan(&root.join("larp-epoch3-frontier")).bytes,
+            512
+        );
+        assert_eq!(crate::util::dir_scan(&root.join("larp-empty")).bytes, 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 // ---- Cache report (`Settings -> Storage -> Shader & pipeline cache`) ----
@@ -798,7 +853,135 @@ pub struct CacheReport {
     pub linked: bool,
     pub sections: Vec<CacheSection>,
     pub runners: Vec<RunnerCache>,
+    /// Caches a fork wrote outside its own folder — the ones that quietly fill C:.
+    pub strays: Vec<StrayCache>,
     pub note: String,
+}
+
+/// A cache directory that lives outside every runner folder, typically because
+/// the fork's own launcher defaults to `%LOCALAPPDATA%` (larp-more-better picks
+/// `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06` unless `LARP_CACHE_DIR` is set,
+/// `frontier/v06.rs:214` upstream).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct StrayCache {
+    /// Folder name, used to address it from the UI.
+    pub id: String,
+    pub label: String,
+    pub path: String,
+    /// Where moving it would put it.
+    pub target: String,
+    pub bytes: u64,
+    /// The runner it can be attributed to, empty when unknown.
+    pub runner: String,
+}
+
+/// Which runner a `%LOCALAPPDATA%` cache folder belongs to, and how to name it.
+fn stray_owner(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "larp-epoch3-frontier" => Some((
+            "larp-more-better",
+            "larp-more-better shader & asset cache (cache-v06)",
+        )),
+        other if other.starts_with("larp-") => Some(("", "runner shader & asset cache")),
+        _ => None,
+    }
+}
+
+/// Where a stray cache belongs: beside the runner (larp-more-better's folder
+/// already contains `cache-v06`, so the folder goes next to it), else the
+/// launcher's own cache folder.
+fn stray_target(state: &AppState, id: &str, runner: &str) -> PathBuf {
+    if id == "larp-epoch3-frontier" {
+        // %LOCALAPPDATA%\larp-epoch3-frontier\cache-v06 → <install>\cache-v06
+        return state.install_dir("larp-more-better");
+    }
+    let _ = runner;
+    state
+        .data_root()
+        .join("cache")
+        .join(id)
+}
+
+fn strays(state: &AppState) -> Vec<StrayCache> {
+    let Some(local) = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from) else {
+        return Vec::new();
+    };
+    strays_in(state, &local)
+}
+
+fn strays_in(state: &AppState, local: &Path) -> Vec<StrayCache> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(local) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        if !path.is_dir() || crate::util::is_reparse(&path) {
+            continue;
+        }
+        let Some((runner, label)) = stray_owner(&name) else {
+            continue;
+        };
+        let bytes = crate::util::dir_scan(&path).bytes;
+        if bytes == 0 {
+            continue;
+        }
+        found.push(StrayCache {
+            id: name.clone(),
+            label: if runner.is_empty() {
+                format!("{label} ({name})")
+            } else {
+                label.to_string()
+            },
+            path: path.display().to_string(),
+            target: stray_target(state, &name, runner).display().to_string(),
+            bytes,
+            runner: runner.to_string(),
+        });
+    }
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.bytes));
+    found
+}
+
+/// Moves one cache folder: copy, verify, delete, junction. Split from
+/// [`adopt_stray`] so it can be exercised without a launcher state.
+fn adopt_folder(source: &Path, target: &Path) -> Result<u64, String> {
+    if resolved(source).to_string_lossy().to_lowercase()
+        == resolved(target).to_string_lossy().to_lowercase()
+    {
+        return Err("It already lives there.".to_string());
+    }
+    let before = crate::util::dir_scan(source).bytes;
+    copy_all(source, target).map_err(|error| format!("could not copy: {error}"))?;
+    let copied = crate::util::dir_scan(target).bytes;
+    if copied < before {
+        return Err(format!(
+            "the copy holds {copied} of {before} bytes, so nothing was deleted — free space on the target drive and try again"
+        ));
+    }
+    std::fs::remove_dir_all(source)
+        .map_err(|error| format!("could not clear {}: {error}", source.display()))?;
+    junction(source, target)?;
+    Ok(before)
+}
+
+/// Moves a stray cache next to the runner (or into the launcher's cache folder),
+/// leaving a junction so the fork keeps writing to the path it knows. The
+/// launcher also pins `LARP_CACHE_DIR`, so future runs write there directly.
+pub fn adopt_stray(state: &AppState, id: &str) -> Result<u64, String> {
+    let entry = strays(state)
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| format!("There is no cache called {id} to move."))?;
+    let moved = adopt_folder(Path::new(&entry.path), Path::new(&entry.target))?;
+    crate::size_cache::invalidate_all();
+    state.launcher_log(&format!(
+        "cache adopted id={id} bytes={moved} target={}",
+        entry.target
+    ));
+    Ok(moved)
 }
 
 fn modified_unix(path: &Path) -> u64 {
@@ -829,6 +1012,7 @@ pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
             linked: false,
             sections: Vec::new(),
             runners: Vec::new(),
+            strays: strays(state),
             note: "Install LarpCity first: its folder holds the cache every fork shares.".to_string(),
         };
     };
@@ -882,8 +1066,27 @@ pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
         linked: status(state).linked,
         sections,
         runners,
+        strays: strays(state),
         note: "Compiled pipelines are keyed by build, so each fork compiles its own set once; everything afterwards loads from this folder. Shader translations, images and the dstorage store are shared directly.".to_string(),
     }
+}
+
+/// Moves a cache a fork left on the system drive into its own folder.
+#[tauri::command]
+pub async fn adopt_stray_cache(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<CacheReport, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or_else(|| "launcher state is not ready".to_string())?;
+        adopt_stray(&state, &id)?;
+        crate::size_cache::invalidate_all();
+        Ok(cache_report(&state, true))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

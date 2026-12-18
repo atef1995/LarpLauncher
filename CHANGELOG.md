@@ -6,6 +6,18 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+### Added
+- Caches a fork writes outside its own folder are visible and movable. larp-more-better defaults
+  to `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06` — several gigabytes of shader and asset cache
+  that quietly fills the system drive — and Settings → Storage → Shader & pipeline cache now lists
+  it with its size and a **Move off C:** button. Moving copies the files beside the runner, checks
+  the copy before deleting anything, and leaves a junction, so nothing is recompiled; from then on
+  every start pins `LARP_CACHE_DIR` to the runner's own `cache-v06`.
+
+### Fixed
+- Directory size scans no longer follow junctions, so a moved cache is not counted twice and a
+  link cannot make a scan walk in circles.
+
 ## [0.4.3] - 2026-12-17
 
 ### Added

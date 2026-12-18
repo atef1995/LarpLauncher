@@ -39,6 +39,7 @@ export const api = {
   moveDriverCache: (target: string) => invoke<DriverCache>("move_driver_cache", { target }),
 
   cacheReport: (force = false) => invoke<CacheReport>("cache_report_cmd", { force }),
+  adoptStrayCache: (id: string) => invoke<CacheReport>("adopt_stray_cache", { id }),
 
   sharedSaves: () => invoke<SharedStatus>("shared_saves"),
   enableSharedSaves: () => invoke<SharedStatus>("enable_shared_saves"),

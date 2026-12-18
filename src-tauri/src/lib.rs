@@ -65,6 +65,7 @@ pub fn run() {
             driver_cache::driver_cache_info,
             driver_cache::move_driver_cache,
             shared::cache_report_cmd,
+            shared::adopt_stray_cache,
             shared::shared_saves,
             shared::enable_shared_saves,
             shared::refresh_save_copy,
