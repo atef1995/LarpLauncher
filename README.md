@@ -47,7 +47,10 @@ download one) on first start.
   name, with local search. An install extracts over the active runner's folder and records
   every file it adds or replaces (`mods-state.json`), so removing a mod deletes only what it
   brought and restores anything it overwrote. The official ViceHook script hook is installed
-  first whenever it is missing, because mods do not load without it.
+  first whenever it is missing, because mods do not load without it. Installed mods (and the
+  hook) are compared with their projects' newest usable release: the card shows the version jump,
+  a banner offers **Update all**, and an install whose files a runner update wiped is offered as
+  **Repair**. Updates reuse the install path, so overwritten originals stay backed up.
 - **Update notice**: the launcher checks its own GitHub releases on start and offers the new
   installer in the sidebar when a newer version exists.
 - **Hardware detection & recommendations**: GPU, VRAM, driver, CPU, RAM, OS, HAGS and

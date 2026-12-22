@@ -12,6 +12,8 @@ import type {
   FrameGenStatus,
   HardwareReply,
   ModSort,
+  ModUpdate,
+  ModUpdateReport,
   ModView,
   MoveReport,
   RunnerSettings,
@@ -66,6 +68,13 @@ export const api = {
 
   uninstallMod: (runnerId: string, modId: string) =>
     invoke<number>("uninstall_mod", { runnerId, modId }),
+
+  modUpdates: (runnerId: string) => invoke<ModUpdate[]>("mod_updates", { runnerId }),
+
+  updateMod: (runnerId: string, modId: string) =>
+    invoke<string>("update_mod", { runnerId, modId }),
+
+  updateMods: (runnerId: string) => invoke<ModUpdateReport>("update_mods", { runnerId }),
 
   openUrl: (url: string) => invoke<void>("open_url", { url }),
 

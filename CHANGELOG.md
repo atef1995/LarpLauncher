@@ -6,6 +6,20 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+### Added
+- Mods update themselves. The Mods page compares each installed mod — and the ViceHook script
+  hook — with the newest release that still ships an asset it can use, shows the version jump on
+  the card (`v1.4.0 → v1.5.0`) and a banner with **Update all**. An entry whose files a runner
+  update wiped says **Repair** instead, and updating always installs the hook first when it is
+  missing. Each update goes back through the same download → verify → extract → manifest path as
+  a fresh install, so backups of overwritten files stay intact.
+
+### Fixed
+- Linking save folders no longer reads or merges the machine-wide `%LOCALAPPDATA%\larp` store
+  when the launcher runs isolated (`LARP_HOME`): an E2E run used to copy the real player's saves
+  into its temporary store, and failed outright while a real runner held the store's session file.
+
+
 ## [0.4.4] - 2026-12-18
 
 ### Added

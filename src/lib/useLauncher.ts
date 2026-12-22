@@ -14,6 +14,7 @@ import type {
   LogEntry,
   LogLine,
   ModSort,
+  ModUpdate,
   ModView,
   MoveProgress,
   MoveReport,
@@ -43,6 +44,8 @@ export function useLauncher() {
   const [modsSort, setSort] = useState<ModSort>("popular");
   const [modsLoading, setModsLoading] = useState(false);
   const [modBusy, setModBusy] = useState<Record<string, boolean>>({});
+  const [modUpdates, setModUpdates] = useState<ModUpdate[]>([]);
+  const [updatingMods, setUpdatingMods] = useState(false);
   const [appUpdate, setAppUpdate] = useState<Update | null>(null);
   const [appUpdateChecking, setAppUpdateChecking] = useState(false);
   const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
@@ -420,6 +423,64 @@ export function useLauncher() {
     [loadMods, modsSort, toast, withModBusy],
   );
 
+  /// Which installed mods (and the script hook) are behind their projects.
+  const loadModUpdates = useCallback(async (runnerId: string) => {
+    if (!runnerId) {
+      setModUpdates([]);
+      return;
+    }
+    try {
+      setModUpdates(await api.modUpdates(runnerId));
+    } catch {
+      setModUpdates([]);
+    }
+  }, []);
+
+  const updateMod = useCallback(
+    async (runnerId: string, modId: string) =>
+      withModBusy(
+        modId,
+        async () => {
+          const tag = await api.updateMod(runnerId, modId);
+          toast("success", `Mod updated (${tag}). Close and reopen the runner to load it.`);
+        },
+        async () => {
+          await loadMods(runnerId, modsSort);
+          await loadModUpdates(runnerId);
+        },
+      ).catch((error) => toast("error", errorText(error))),
+    [loadModUpdates, loadMods, modsSort, toast, withModBusy],
+  );
+
+  /// Updates every mod and hook of the runner that is behind in one go.
+  const updateAllMods = useCallback(
+    async (runnerId: string) => {
+      setUpdatingMods(true);
+      try {
+        const report = await api.updateMods(runnerId);
+        const done = report.updated.length;
+        const failed = report.failed.length;
+        if (done === 0 && failed === 0) {
+          toast("info", "Every mod is up to date.");
+        } else if (failed > 0) {
+          toast(
+            "error",
+            `${done} updated, ${failed} failed — the console names the cause.`,
+          );
+        } else {
+          toast("success", `${done} mod${done === 1 ? "" : "s"} updated. Close and reopen the runner.`);
+        }
+        await loadMods(runnerId, modsSort, true);
+        await loadModUpdates(runnerId);
+      } catch (error) {
+        toast("error", errorText(error));
+      } finally {
+        setUpdatingMods(false);
+      }
+    },
+    [loadModUpdates, loadMods, modsSort, toast],
+  );
+
   const openUrl = useCallback(
     async (url: string) => {
       try {
@@ -643,8 +704,13 @@ export function useLauncher() {
     setSort,
     modsLoading,
     modBusy,
+    modUpdates,
+    updatingMods,
     loadMods,
+    loadModUpdates,
     installMod,
+    updateMod,
+    updateAllMods,
     uninstallMod,
     openUrl,
     crash,

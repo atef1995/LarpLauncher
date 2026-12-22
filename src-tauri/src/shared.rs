@@ -501,11 +501,10 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
             sources.push((saves.clone(), PathBuf::from(format!("{id}-data"))));
         }
     }
-    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
-        let shared = PathBuf::from(local_app)
-            .join("larp")
-            .join("data")
-            .join(TITLE_ID);
+    // The shared Windows location (honours LARP_HOME, so an isolated run never
+    // touches the machine-wide store a real fork is reading).
+    if let Some(root) = windows_larp() {
+        let shared = root.join("data").join(TITLE_ID);
         if shared.is_dir() && !is_junction_to(&shared, &owner_saves) {
             sources.push((shared, PathBuf::from("windows-larp-data")));
         }
@@ -521,8 +520,8 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
     }
 
     // Merge saves (never overwrite the owner's).
-    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
-        let shared = PathBuf::from(local_app).join("larp").join("data");
+    if let Some(root) = windows_larp() {
+        let shared = root.join("data");
         if shared.is_dir() {
             merge_saves(&shared, &owner_data)?;
         }

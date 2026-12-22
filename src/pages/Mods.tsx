@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { PackageSearch, RefreshCw, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowUpCircle, PackageSearch, RefreshCw, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { Launcher } from "@/lib/useLauncher";
 import type { ModSort } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
@@ -24,8 +24,13 @@ export function Mods({ launcher }: { launcher: Launcher }) {
     setSort,
     modsLoading,
     modBusy,
+    modUpdates,
+    updatingMods,
     loadMods,
+    loadModUpdates,
     installMod,
+    updateMod,
+    updateAllMods,
     uninstallMod,
     openUrl,
   } = launcher;
@@ -41,8 +46,20 @@ export function Mods({ launcher }: { launcher: Launcher }) {
   const runner = activeRunner?.installed ? activeRunner : installed[0];
 
   useEffect(() => {
-    if (runner) void loadMods(runner.id, modsSort);
+    if (runner) {
+      void loadMods(runner.id, modsSort);
+      void loadModUpdates(runner.id);
+    }
   }, [runner?.id, modsSort]);
+
+  // Lookups for the cards and the hook strip.
+  const updateOf = useMemo(() => {
+    const map = new Map<string, (typeof modUpdates)[number]>();
+    for (const entry of modUpdates) map.set(entry.id, entry);
+    return map;
+  }, [modUpdates]);
+  const modUpdatesOnly = modUpdates.filter((entry) => entry.role !== "runtime");
+  const hookUpdate = modUpdates.find((entry) => entry.role === "runtime");
 
   // A prerequisite (ViceHook) is state, not a card: it gets its own strip.
   const hook = mods.find((mod) => mod.role === "runtime");
@@ -126,12 +143,48 @@ export function Mods({ launcher }: { launcher: Launcher }) {
               Install ViceHook
             </Button>
           )}
+          {hook.installed && hookUpdate && (
+            <Button
+              size="sm"
+              loading={Boolean(modBusy[hook.id])}
+              onClick={() => runner && void updateMod(runner.id, hook.id)}
+              title={`${hookUpdate.installedTag} → ${hookUpdate.latestTag}`}
+            >
+              Update hook
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
             onClick={() => void openUrl(hook.homepage || `https://github.com/${hook.repo}`)}
           >
             Details
+          </Button>
+        </div>
+      )}
+
+      {runner && modUpdatesOnly.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-primary/25 bg-primary/[0.05] px-4 py-3">
+          <ArrowUpCircle className="size-5 shrink-0 text-primary" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium">
+              {modUpdatesOnly.length} mod update{modUpdatesOnly.length === 1 ? "" : "s"} available
+            </p>
+            <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+              {modUpdatesOnly
+                .map(
+                  (entry) =>
+                    `${entry.name} ${entry.installedTag || "?"} → ${entry.latestTag || "newer"}`,
+                )
+                .join(" · ")}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            loading={updatingMods}
+            onClick={() => runner && void updateAllMods(runner.id)}
+          >
+            Update all
           </Button>
         </div>
       )}
@@ -174,9 +227,11 @@ export function Mods({ launcher }: { launcher: Launcher }) {
                 key={mod.id}
                 mod={mod}
                 busy={Boolean(modBusy[mod.id])}
+                update={updateOf.get(mod.id) ?? null}
                 // A stale record is fixed by installing again: the manifest entry
                 // is replaced and any surviving original backups are kept.
                 onInstall={() => runner && void installMod(runner.id, mod.id)}
+                onUpdate={() => runner && void updateMod(runner.id, mod.id)}
                 onRemove={() => runner && void uninstallMod(runner.id, mod.id)}
                 onOpenSite={() => void openUrl(mod.homepage || `https://github.com/${mod.repo}`)}
               />

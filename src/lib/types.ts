@@ -319,3 +319,20 @@ export type ModView = {
 };
 
 export type ModSort = "popular" | "new" | "name";
+
+/** An installed mod whose project published something newer. */
+export type ModUpdate = {
+  id: string;
+  name: string;
+  role: string;
+  installedTag: string;
+  latestTag: string;
+  /** Its files are gone (a runner update wiped them): reinstall, not update. */
+  needsReinstall: boolean;
+};
+
+export type ModUpdateReport = {
+  updated: Array<{ id: string; tag: string }>;
+  /** `tag` carries the error message for these. */
+  failed: Array<{ id: string; tag: string }>;
+};

@@ -1,18 +1,23 @@
-import { ExternalLink, RotateCcw, Star, Trash2 } from "lucide-react";
-import type { ModView } from "@/lib/types";
+import { ArrowUpCircle, ExternalLink, RotateCcw, Star, Trash2 } from "lucide-react";
+import type { ModUpdate, ModView } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 export function ModCard({
   mod,
   busy,
+  update,
   onInstall,
+  onUpdate,
   onRemove,
   onOpenSite,
 }: {
   mod: ModView;
   busy: boolean;
+  /// Set when the project published something newer than the installed tag.
+  update?: ModUpdate | null;
   onInstall: () => void;
+  onUpdate: () => void;
   onRemove: () => void;
   onOpenSite: () => void;
 }) {
@@ -52,16 +57,34 @@ export function ModCard({
             Needs reinstall
           </Badge>
         )}
+        {update && !update.needsReinstall && (
+          <Badge variant="cyan" dot className="px-1.5 py-0 text-[10.5px]">
+            {update.installedTag || "installed"} → {update.latestTag || "newer"}
+          </Badge>
+        )}
       </div>
 
       {mod.note && <p className="mt-2 text-[11.5px] leading-5 text-amber/90">{mod.note}</p>}
 
       <div className="mt-3 flex items-center gap-2 pt-1">
         {mod.installed ? (
-          <Button variant="secondary" size="sm" onClick={onRemove} disabled={busy}>
-            <Trash2 />
-            Remove
-          </Button>
+          <>
+            {update && (
+              <Button
+                size="sm"
+                loading={busy}
+                onClick={onUpdate}
+                title={`${update.installedTag} → ${update.latestTag}`}
+              >
+                <ArrowUpCircle />
+                {update.needsReinstall ? "Repair" : "Update"}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={onRemove} disabled={busy}>
+              <Trash2 />
+              Remove
+            </Button>
+          </>
         ) : (
           <Button size="sm" loading={busy} onClick={onInstall} disabled={blocked}>
             {mod.needsReinstall ? <RotateCcw /> : null}

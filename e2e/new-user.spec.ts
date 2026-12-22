@@ -180,6 +180,9 @@ test("shared saves link LarpCity and VODKA folders and keep a backup", async () 
     await configureGame(app);
     const larp = makeCommunityInstall(app.gameDir);
     const vodka = makeVodkaInstall(app.gameDir);
+    // VODKA already has a save of its own, so linking must back it up first.
+    fs.mkdirSync(path.join(vodka, "data", "7952987A", "saves"), { recursive: true });
+    fs.writeFileSync(path.join(vodka, "data", "7952987A", "saves", "slot1"), "vodka-save");
     await openStorage(app);
     await adopt(app, "CNF-Test");
     await adopt(app, "Vodka");
@@ -193,8 +196,12 @@ test("shared saves link LarpCity and VODKA folders and keep a backup", async () 
     expect(fs.lstatSync(path.join(vodka, "data", "7952987A")).isSymbolicLink()).toBe(true);
 
     const backups = path.join(app.home, "backups");
-    expect(fs.existsSync(backups)).toBe(true);
-    expect(fs.readdirSync(backups).some((name) => name.startsWith("shared-saves-"))).toBe(true);
+    const stamped = fs.readdirSync(backups).find((name) => name.startsWith("shared-saves-"));
+    expect(stamped).toBeTruthy();
+    // VODKA's own save was copied to that backup before the folder was linked.
+    expect(
+      fs.readFileSync(path.join(backups, stamped!, "vodka-data", "saves", "slot1"), "utf8"),
+    ).toBe("vodka-save");
   } finally {
     await app.close();
   }

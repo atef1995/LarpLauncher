@@ -741,6 +741,193 @@ pub async fn install_mod(
     install_one(&app, &state, &runner_id, &profile, &root).await
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdate {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    /// What the manifest recorded when it was installed.
+    pub installed_tag: String,
+    /// The newest release that still ships an asset this profile can use.
+    pub latest_tag: String,
+    /// Files it placed are gone (a runner update wiped them): reinstall, not update.
+    pub needs_reinstall: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatedMod {
+    pub id: String,
+    pub tag: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateReport {
+    pub updated: Vec<UpdatedMod>,
+    pub failed: Vec<UpdatedMod>,
+}
+
+/// Is a mod's install behind (or broken enough that reinstalling is the fix)?
+fn update_needed(latest: &str, installed: &str, intact: bool) -> bool {
+    !intact || (!latest.is_empty() && crate::install::is_newer(latest, installed))
+}
+
+/// Installed mods of one runner versus what their projects publish now. Only
+/// installed entries cost a request, and those go through the GitHub cache.
+async fn plan_updates(st: &AppState, runner_id: &str) -> Vec<ModUpdate> {
+    let root = st.install_dir(runner_id);
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    if std::env::var_os("LARP_E2E").is_some() {
+        // The E2E runs must not depend on the network or the API budget. The
+        // fixture variable is how the update banner itself gets exercised.
+        return std::env::var("LARP_E2E_MOD_UPDATES")
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+    }
+    let manifest = Manifest::load(&st.data_root());
+    let mut out = Vec::new();
+    for profile in profiles() {
+        let Some(record) = manifest.get(runner_id, &profile.id) else {
+            continue;
+        };
+        let intact = is_intact(&root, record);
+        let latest = crate::install::resolve_asset(
+            st,
+            &profile.repo,
+            &profile.asset_include,
+            &profile.asset_exclude,
+        )
+        .await
+        .map(|(tag, _)| tag)
+        .unwrap_or_default();
+        if !update_needed(&latest, &record.tag, intact) {
+            continue;
+        }
+        out.push(ModUpdate {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            role: profile.role.clone(),
+            installed_tag: record.tag.clone(),
+            latest_tag: latest,
+            needs_reinstall: !intact,
+        });
+    }
+    out
+}
+
+async fn update_one(
+    app: &AppHandle,
+    st: &AppState,
+    runner_id: &str,
+    mod_id: &str,
+) -> Result<String, String> {
+    let profile = find_mod(mod_id)?;
+    let root = runner_root(st, runner_id)?;
+    if st.pid_of(runner_id).is_some() {
+        return Err("Close the runner before updating a mod.".to_string());
+    }
+    let manifest = Manifest::load(&st.data_root());
+    if manifest.get(runner_id, mod_id).is_none() {
+        return Err("That mod is not installed for this runner — install it instead.".to_string());
+    }
+    if profile.role != "runtime" {
+        ensure_hook(app, st, runner_id, &root).await?;
+    }
+    let tag = install_one(app, st, runner_id, &profile, &root).await?;
+    st.launcher_log(&format!("mod update id={mod_id} runner={runner_id} tag={tag}"));
+    Ok(tag)
+}
+
+/// Mods (and the script hook) that have a newer release than the one installed.
+#[tauri::command]
+pub async fn mod_updates(
+    state: State<'_, AppState>,
+    runner_id: String,
+) -> Result<Vec<ModUpdate>, String> {
+    Ok(plan_updates(&state, &runner_id).await)
+}
+
+/// Updates one installed mod to its newest matching release.
+#[tauri::command]
+pub async fn update_mod(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runner_id: String,
+    mod_id: String,
+) -> Result<String, String> {
+    let tag = update_one(&app, &state, &runner_id, &mod_id).await?;
+    state.emit_log(
+        &app,
+        &runner_id,
+        &format!("Mod {mod_id} updated to {tag}."),
+        "launcher",
+    );
+    Ok(tag)
+}
+
+/// Updates every installed mod or hook of one runner that is behind.
+#[tauri::command]
+pub async fn update_mods(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runner_id: String,
+) -> Result<ModUpdateReport, String> {
+    let pending = plan_updates(&state, &runner_id).await;
+    if pending.is_empty() {
+        return Ok(ModUpdateReport::default());
+    }
+    if state.pid_of(&runner_id).is_some() {
+        return Err("Close the runner before updating mods.".to_string());
+    }
+    let total = pending.len();
+    let mut report = ModUpdateReport::default();
+    for (index, entry) in pending.iter().enumerate() {
+        state.emit_log(
+            &app,
+            &runner_id,
+            &format!("Updating {} ({} of {total})…", entry.name, index + 1),
+            "launcher",
+        );
+        match update_one(&app, &state, &runner_id, &entry.id).await {
+            Ok(tag) => {
+                state.emit_log(
+                    &app,
+                    &runner_id,
+                    &format!("{} updated to {tag}.", entry.name),
+                    "launcher",
+                );
+                report.updated.push(UpdatedMod {
+                    id: entry.id.clone(),
+                    tag,
+                });
+            }
+            Err(error) => {
+                state.emit_log(
+                    &app,
+                    &runner_id,
+                    &format!("{} could not be updated: {error}", entry.name),
+                    "launcher",
+                );
+                report.failed.push(UpdatedMod {
+                    id: entry.id.clone(),
+                    tag: error,
+                });
+            }
+        }
+    }
+    state.launcher_log(&format!(
+        "mod updates runner={runner_id} updated={} failed={}",
+        report.updated.len(),
+        report.failed.len()
+    ));
+    Ok(report)
+}
+
 #[tauri::command]
 pub async fn uninstall_mod(
     app: AppHandle,
@@ -790,6 +977,20 @@ pub fn open_url(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_are_offered_only_for_newer_or_broken_installs() {
+        // A newer release with a matching asset.
+        assert!(update_needed("v1.2.0", "v1.1.0", true));
+        // Up to date.
+        assert!(!update_needed("v1.1.0", "v1.1.0", true));
+        // Files wiped by a runner update: reinstall even when the tag is the same.
+        assert!(update_needed("v1.1.0", "v1.1.0", false));
+        // The check failed (no releases matched): do not nag, and do not touch it.
+        assert!(!update_needed("", "v1.1.0", true));
+        // …but a broken install is still worth repairing.
+        assert!(update_needed("", "v1.1.0", false));
+    }
 
     #[test]
     fn the_shipped_index_is_well_formed() {
