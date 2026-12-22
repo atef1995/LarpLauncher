@@ -6,6 +6,8 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-22
+
 ### Added
 - Mods update themselves. The Mods page compares each installed mod — and the ViceHook script
   hook — with the newest release that still ships an asset it can use, shows the version jump on
