@@ -1017,12 +1017,7 @@ export function Settings({ launcher }: { launcher: Launcher }) {
                       <p key={runner.id} className="text-[11.5px] text-muted-foreground">
                         <span className="text-foreground/90">{runner.name}</span>
                         {" → "}
-                        <span className="font-mono">
-                          {runner.cacheShared ? cacheReport.path : runner.cacheDir}
-                        </span>
-                        {!runner.cacheShared && (
-                          <span className="text-amber"> (separate folder — not sharing)</span>
-                        )}
+                        <span className="font-mono">{runner.cacheDir}</span>
                       </p>
                     ))}
                   </div>

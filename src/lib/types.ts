@@ -101,7 +101,6 @@ export type RunnerCache = {
   name: string;
   installDir: string;
   cacheDir: string;
-  cacheShared: boolean;
   dataDir: string;
   dataShared: boolean;
 };

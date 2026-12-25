@@ -6,6 +6,13 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+### Fixed
+- Runners no longer share one shader/pipeline cache. VODKA's `cache\` used to be a junction to
+  LarpCity's, and the machine-wide `%LOCALAPPDATA%\larp\cache` was pointed at it too — the
+  compiled blobs are keyed by build, so a fork reading another build's cache misses the fast
+  path instead of loading its pipelines. Each fork now compiles into its own `cache\`; linking
+  the save store again drops an old cache junction and leaves the real folder alone.
+
 ## [0.4.6] - 2026-12-25
 
 ### Added

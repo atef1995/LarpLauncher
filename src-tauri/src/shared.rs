@@ -126,10 +126,6 @@ fn data_shared(dir: &Path, canonical_saves: &Path) -> bool {
     is_junction_to(&dir.join("data").join(TITLE_ID), canonical_saves)
 }
 
-fn cache_shared(dir: &Path, canonical_cache: &Path) -> bool {
-    is_junction_to(&dir.join("cache"), canonical_cache)
-}
-
 /// Forks whose launcher rejects a linked install. larp-more-better's `no_link`
 /// check (`launcher/apps/larp-launcher/src/lib.rs`) fails with "link" for any
 /// symlink or junction it meets on a path inside its folder — including
@@ -181,29 +177,12 @@ pub fn heal_link(dir: &Path, id: &str) -> Result<(), String> {
         .map_err(|e| format!("could not give {} a real save folder: {e}", dir.display()))
 }
 
-/// Forks whose pipeline cache can be shared as a whole folder. VODKA uses the
-/// LarpCity `cache\` layout; larp-more-better keeps `cache-v06\` (a different
-/// packfile format) beside it and stays local.
-fn shares_cache(id: &str) -> bool {
-    id == "vodka"
-}
-
-/// The LarpCity `cache\` every VODKA in the family links to. `None` when no
-/// LarpCity is installed: the pipeline cache then stays per fork, because the
-/// fork that owns the saves may compile into its own layout (`cache-v06\`).
-fn larp_cache(state: &AppState) -> Option<PathBuf> {
-    larp_dir(state).map(|dir| dir.join("cache"))
-}
-
 /// `%LOCALAPPDATA%\larp` is where a fork started outside this launcher reads its
 /// saves; it must point at the same store, and at LarpCity's cache when that
 /// exists.
-fn global_linked(saves: &Path, cache: Option<&Path>) -> bool {
+fn global_linked(saves: &Path) -> bool {
     windows_larp()
-        .map(|root| {
-            is_junction_to(&root.join("data").join(TITLE_ID), saves)
-                && cache.map_or(true, |cache| is_junction_to(&root.join("cache"), cache))
-        })
+        .map(|root| is_junction_to(&root.join("data").join(TITLE_ID), saves))
         .unwrap_or(true)
 }
 
@@ -235,11 +214,7 @@ pub fn status(state: &AppState) -> SharedStatus {
         };
     }
     let owner_saves = owner_dir.join("data").join(TITLE_ID);
-    let owner_cache = larp_cache(state);
-    let fork_linked = |(id, dir): &(String, PathBuf)| {
-        data_shared(dir, &owner_saves)
-            && (!shares_cache(id) || owner_cache.as_ref().map_or(true, |cache| cache_shared(dir, cache)))
-    };
+    let fork_linked = |(_id, dir): &(String, PathBuf)| data_shared(dir, &owner_saves);
     // A fork that refuses links cannot share the folder, so it never counts as
     // unlinked — it receives a copy of the store instead.
     let linkable: Vec<(String, PathBuf)> = forks
@@ -257,7 +232,7 @@ pub fn status(state: &AppState) -> SharedStatus {
         .filter(|fork| !fork_linked(fork))
         .map(|(id, _)| label(id))
         .collect();
-    let global = global_linked(&owner_saves, owner_cache.as_deref());
+    let global = global_linked(&owner_saves);
     let linked = unlinked.is_empty() && global;
     let who = linkable
         .iter()
@@ -486,11 +461,7 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
 
     let owner_data = owner_dir.join("data");
     let owner_saves = owner_data.join(TITLE_ID);
-    let owner_cache = larp_cache(state);
     std::fs::create_dir_all(&owner_saves).map_err(|e| e.to_string())?;
-    if let Some(cache) = &owner_cache {
-        std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
-    }
 
     // Saves each fork has right now, including the ones written to the shared
     // Windows location while it ran unlinked.
@@ -531,10 +502,12 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
     }
 
     // Junction only the saves folder, so each fork keeps its own settings.ini,
-    // crash logs and menu_style.ini. VODKA's `cache\` is linked as a whole when
-    // a LarpCity install holds the shared pipeline cache; entries are
-    // build-scoped and rebuild on demand, so nothing is copied. A fork that
-    // refuses links is skipped — linking it would make its launcher fail.
+    // crash logs, menu_style.ini and cache. The pipeline cache is deliberately
+    // not shared: compiled blobs are build-scoped, so a fork that reads another
+    // build's cache misses the fast path on every lookup. An earlier build
+    // linked VODKA's `cache\` at LarpCity's — that link is removed here and the
+    // fork compiles its own set again. A fork that refuses links is skipped —
+    // linking it would make its launcher fail.
     for (id, dir) in &forks {
         if refuses_links(id) {
             continue;
@@ -545,12 +518,11 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
         }
         std::fs::create_dir_all(dir.join("data")).map_err(|e| e.to_string())?;
         junction(&saves, &owner_saves)?;
-        if let Some(cache) = owner_cache.as_ref().filter(|_| shares_cache(id)) {
-            let fork_cache = dir.join("cache");
-            if fork_cache.exists() && !is_junction_to(&fork_cache, cache) {
-                remove_link(&fork_cache)?;
-            }
-            junction(&fork_cache, cache)?;
+        // Drops the shared-cache junction earlier builds made. The real folder
+        // (LarpCity's) is left alone; the fork compiles into its own `cache\`.
+        let fork_cache = dir.join("cache");
+        if is_link(&fork_cache) {
+            remove_link(&fork_cache)?;
         }
     }
 
@@ -562,16 +534,13 @@ pub fn enable(state: &AppState) -> Result<SharedStatus, String> {
     }
 
     // A fork's own launcher (and every other fork started outside this app)
-    // defaults to %LOCALAPPDATA%\larp, so redirect that root too.
+    // defaults to %LOCALAPPDATA%\larp, so redirect its saves too. Its `cache\`
+    // is not redirected: an earlier build put a junction to LarpCity's there,
+    // and that junction is what makes a fork read another build's pipelines.
     if let Some(root) = windows_larp() {
-        if let Some(cache) = &owner_cache {
-            let global_cache = root.join("cache");
-            if global_cache.is_dir() && !is_junction_to(&global_cache, cache) {
-                copy_missing(&global_cache, cache)?;
-                remove_link(&global_cache)?;
-            }
-            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            junction(&global_cache, cache)?;
+        let global_cache = root.join("cache");
+        if is_link(&global_cache) {
+            remove_link(&global_cache)?;
         }
 
         let global_data = root.join("data");
@@ -697,14 +666,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn only_forks_with_the_larpcity_cache_layout_share_the_cache() {
-        // VODKA writes cache\ exactly as LarpCity does; larp-more-better's
-        // cache-v06\ packfiles are its own format.
-        assert!(shares_cache("vodka"));
-        assert!(!shares_cache("larp-more-better"));
-        assert!(!shares_cache("larp-nvidia"));
-    }
 
     #[test]
     fn every_fork_in_the_family_has_a_catalog_name() {
@@ -837,8 +798,6 @@ pub struct RunnerCache {
     pub name: String,
     pub install_dir: String,
     pub cache_dir: String,
-    /// The runner's cache resolves inside the shared folder.
-    pub cache_shared: bool,
     pub data_dir: String,
     pub data_shared: bool,
 }
@@ -1053,7 +1012,6 @@ pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
             name: label(id),
             install_dir: install.to_string_lossy().to_string(),
             cache_dir: cache_dir.to_string_lossy().to_string(),
-            cache_shared: shares_cache(id) && inside(&cache_dir, cache),
             data_dir: data_dir.to_string_lossy().to_string(),
             data_shared: inside(&data_dir.join(TITLE_ID), &cache.parent().unwrap_or(cache).join("data").join(TITLE_ID)),
         });
@@ -1066,7 +1024,7 @@ pub fn cache_report(state: &AppState, force: bool) -> CacheReport {
         sections,
         runners,
         strays: strays(state),
-        note: "Compiled pipelines are keyed by build, so each fork compiles its own set once; everything afterwards loads from this folder. Shader translations, images and the dstorage store are shared directly.".to_string(),
+        note: "Compiled pipelines and shader translations are build-scoped: every fork keeps its own cache folder and compiles its own set once, because reading another build's blobs silently loses the fast path.".to_string(),
     }
 }
 
