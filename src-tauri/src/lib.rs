@@ -1,3 +1,4 @@
+mod benchmark;
 mod catalog;
 mod commands;
 mod config;
