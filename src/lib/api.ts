@@ -3,6 +3,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type {
   AppliedRecommendation,
+  BenchReport,
   Bootstrap,
   CacheReport,
   Config,
@@ -25,6 +26,9 @@ import type {
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
+
+  portwatchBenchmarks: (force = false) =>
+    invoke<BenchReport>("portwatch_benchmarks", { force }),
 
   saveSettings: (patch: SettingsPatch) =>
     invoke<Config>("save_settings", { patch }),

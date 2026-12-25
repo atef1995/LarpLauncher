@@ -1,0 +1,26 @@
+import { expect, test } from "@playwright/test";
+import { launchApp } from "./fixtures/app";
+
+// The panel reads portwatchvi.org through the Rust core, so the page must end
+// up in one of three honest states: a table for this GPU, "no page for this
+// card", or "could not be read". Anything else (blank area, crash) fails.
+test("the runners page reports PortWatch VI benchmarks or says why it cannot", async () => {
+  const app = await launchApp({ runners: [{ id: "larp-nvidia", entry: "series-x.cmd" }] });
+  try {
+    const { page } = app;
+    await page.getByRole("button", { name: "Runners", exact: true }).click();
+
+    const table = page.getByRole("columnheader", { name: "1440p RT" });
+    // Anything except a resolved state (still spinning) fails the test.
+    const reason = page.getByText(/PortWatch VI (could not be read|does not publish a page)/);
+    await expect(table.or(reason).first()).toBeVisible({ timeout: 60_000 });
+
+    if (await table.isVisible()) {
+      // The site always lists at least a handful of builds for a covered card.
+      await expect(page.locator("tbody tr")).not.toHaveCount(0);
+      await expect(page.getByText(/on PortWatch VI/)).toBeVisible();
+    }
+  } finally {
+    await app.close();
+  }
+});

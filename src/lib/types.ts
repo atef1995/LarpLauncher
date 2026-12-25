@@ -53,6 +53,46 @@ export type RunnerView = {
   ownLauncher: boolean;
 };
 
+/** One row of PortWatch VI's per-GPU FPS table. */
+export type BuildBench = {
+  slug: string;
+  name: string;
+  fps1080: number | null;
+  fps1440: number | null;
+  fps1440Rt: number | null;
+  /** "Fits" | "Tight" | "" */
+  vramFit: string;
+  vramGb: number | null;
+};
+
+/** One row of the site's top-7 leaderboard. */
+export type LeaderRow = {
+  rank: number;
+  slug: string;
+  name: string;
+  repo: string;
+  version: string;
+  score: number | null;
+  buildwatch: number | null;
+  fps4070: number | null;
+  vramGb: number | null;
+  /** "Live" | "DMCA 451" */
+  status: string;
+};
+
+/** PortWatch VI's reading for the GPU in this machine. */
+export type BenchReport = {
+  available: boolean;
+  gpu: string;
+  slug: string;
+  best: string;
+  builds: BuildBench[];
+  leaderboard: LeaderRow[];
+  /** Unix seconds. */
+  fetched: number;
+  reason: string;
+};
+
 export type CacheSection = { name: string; bytes: number; modifiedUnix: number };
 export type RunnerCache = {
   id: string;

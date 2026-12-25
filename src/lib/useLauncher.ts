@@ -5,6 +5,7 @@ import { toast as sonner } from "sonner";
 import { api, errorText } from "./api";
 import { bytes } from "./format";
 import type {
+  BenchReport,
   Bootstrap,
   CacheReport,
   CrashReport,
@@ -53,6 +54,9 @@ export function useLauncher() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [crash, setCrash] = useState<CrashReport | null>(null);
   const [hardware, setHardware] = useState<HardwareReply | null>(null);
+  const [bench, setBench] = useState<BenchReport | null>(null);
+  const [benchLoading, setBenchLoading] = useState(false);
+  const benchTried = useRef(false);
   const [disk, setDisk] = useState<DiskInfo | null>(null);
   const [moving, setMoving] = useState<MoveProgress | null>(null);
 
@@ -547,6 +551,20 @@ export function useLauncher() {
     [toast],
   );
 
+  // PortWatch VI's FPS table for this GPU. Optional telemetry: a failed read
+  // must never toast the user, it just leaves the panel hidden.
+  const loadBench = useCallback(async (force = false) => {
+    benchTried.current = true;
+    setBenchLoading(true);
+    try {
+      setBench(await api.portwatchBenchmarks(force));
+    } catch {
+      setBench(null);
+    } finally {
+      setBenchLoading(false);
+    }
+  }, []);
+
   const clearCache = useCallback(
     async (id: string) => {
       try {
@@ -683,6 +701,12 @@ export function useLauncher() {
     void refreshHardware(false);
   }, [boot, hardware, refreshHardware]);
 
+  // Benchmarks come from the network once the hardware is known.
+  useEffect(() => {
+    if (!boot || benchTried.current) return;
+    void loadBench(false);
+  }, [boot, loadBench]);
+
   // Free space on the data drive, for the low-space warning.
   useEffect(() => {
     if (!boot || disk) return;
@@ -715,6 +739,9 @@ export function useLauncher() {
     openUrl,
     crash,
     hardware,
+    bench,
+    benchLoading,
+    loadBench,
     disk,
     moving,
     storageLoading,

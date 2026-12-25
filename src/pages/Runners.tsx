@@ -5,6 +5,7 @@ import type { Launcher } from "@/lib/useLauncher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LogConsole } from "@/components/LogConsole";
+import { BenchmarkPanel } from "@/components/BenchmarkPanel";
 import { RunnerCard } from "@/components/RunnerCard";
 import { FrameGenDialog } from "@/components/FrameGenDialog";
 import { RunnerSettingsDialog } from "@/components/RunnerSettingsDialog";
@@ -73,6 +74,12 @@ export function Runners({ launcher }: { launcher: Launcher }) {
           </Button>
         </div>
       </header>
+
+      <BenchmarkPanel
+        report={launcher.bench ?? null}
+        loading={launcher.benchLoading}
+        refresh={() => void launcher.loadBench(true)}
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="grid grid-cols-1 gap-4 pb-2 lg:grid-cols-2">
