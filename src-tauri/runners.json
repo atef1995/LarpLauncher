@@ -193,5 +193,31 @@
     "sizeHint": "~30 MB",
     "note": "Play opens Clancy's own launcher: pick the game folder there once. NVIDIA cards must run nvidia-shader-heap.cmd as administrator once, or the game closes with Device Lost.",
     "benchmark": "clancy-larp"
+  },
+  {
+    "id": "darner",
+    "name": "Darner",
+    "tagline": "Static-recompilation runner with its own in-game settings menu",
+    "repo": "TrustNo1/Darner",
+    "mirror": "https://git.gtahub.st/TrustNo1/Darner",
+    "kind": "release_asset",
+    "assetInclude": "darner.exe",
+    "assetExclude": "",
+    "stripRoot": false,
+    "launch": {
+      "exe": "darner.exe",
+      "args": "run \"{game_exe}\" --execute --console {console}"
+    },
+    "preserve": [
+      "D3D12",
+      "dlss",
+      "fsr",
+      "mods",
+      "controls.ini"
+    ],
+    "accent": "violet",
+    "sizeHint": "~74 MB",
+    "note": "Saves and settings live in %LOCALAPPDATA%\\darner, so a reinstall keeps them. The exe writes its own D3D12 runtime beside itself on first start.",
+    "benchmark": "darner"
   }
 ]

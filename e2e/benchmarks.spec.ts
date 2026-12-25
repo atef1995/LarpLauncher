@@ -10,6 +10,7 @@ test("the runners page reports PortWatch VI benchmarks or says why it cannot", a
       { id: "larp-nvidia", entry: "series-x.cmd" },
       // Proves the new PortWatch entry is a real, installable runner card.
       { id: "clancy", entry: "Clancy Launcher.exe" },
+      { id: "darner", entry: "darner.exe" },
     ],
   });
   try {
@@ -22,7 +23,9 @@ test("the runners page reports PortWatch VI benchmarks or says why it cannot", a
     await expect(table.or(reason).first()).toBeVisible({ timeout: 60_000 });
 
     // The runner added from the PortWatch top 7 is on the page either way.
-    await expect(page.getByText("Clancy", { exact: true })).toBeVisible();
+    // Heading, not text: the panel lists the same names in its table.
+    await expect(page.getByRole("heading", { name: "Clancy", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Darner", exact: true })).toBeVisible();
 
     if (await table.isVisible()) {
       // The site always lists at least a handful of builds for a covered card.

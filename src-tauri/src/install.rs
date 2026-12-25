@@ -855,9 +855,36 @@ async fn capture(argv: &[String], cwd: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_version, find_asset, is_newer, mirror_releases_url, stage_and_swap, GhAsset, GhRelease};
+    use super::{
+        disk_version, fetch_mirror, find_asset, is_newer, mirror_releases_url, stage_and_swap,
+        GhAsset, GhRelease,
+    };
     use crate::catalog;
     use std::path::PathBuf;
+
+    /// Darner has no GitHub releases at all (TrustNo1/Darner answers 404), so the
+    /// mirror is the only place its exe comes from. This is the check that the
+    /// Gitea shape still matches what `fetch_releases` expects.
+    #[tokio::test]
+    #[ignore = "network: hits git.gtahub.st"]
+    async fn darner_releases_come_from_its_mirror() {
+        let p = catalog::profiles()
+            .into_iter()
+            .find(|p| p.id == "darner")
+            .expect("darner profile");
+        let client = reqwest::Client::builder()
+            .user_agent("LarpLauncher-test")
+            .build()
+            .expect("client");
+        let releases = fetch_mirror(&client, &p.mirror).await.expect("mirror list");
+        let (tag, asset) = find_asset(&releases, &p.asset_include, &p.asset_exclude)
+            .unwrap_or_else(|| panic!("no {} in {} releases", p.asset_include, p.mirror));
+        println!("{tag} -> {} ({} bytes)", asset.name, asset.size);
+        assert_eq!(asset.name, "darner.exe");
+        assert!(asset.size > 50_000_000, "a real runner build, not a stub");
+        assert!(asset.browser_download_url.ends_with("/darner.exe"));
+        assert!(!tag.is_empty());
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ll-version-{name}-{}", std::process::id()));

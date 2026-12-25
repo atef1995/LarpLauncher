@@ -194,8 +194,25 @@ mod tests {
     #[test]
     fn profiles_name_the_portwatch_build_they_correspond_to() {
         assert_eq!(profile("clancy").benchmark, "clancy-larp");
+        assert_eq!(profile("darner").benchmark, "darner");
         // A runner without a tracked build must stay empty, not panic.
         assert_eq!(profile("vodka").benchmark, "");
+    }
+
+    #[test]
+    fn darner_is_a_single_exe_from_its_own_mirror() {
+        let p = profile("darner");
+        let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        assert!(matches("darner.exe"));
+        assert!(!matches("darner.zip"));
+        // GitHub 404s for TrustNo1/Darner: the releases only exist on the mirror.
+        assert_eq!(p.mirror, "https://git.gtahub.st/TrustNo1/Darner");
+        assert_eq!(p.entry_point("x"), "darner.exe");
+        // The documented command line, from docs/environment-variables.md.
+        assert_eq!(
+            p.launch.args,
+            "run \"{game_exe}\" --execute --console {console}"
+        );
     }
 
     #[test]
