@@ -43,6 +43,7 @@ errors, comments explaining the why).
   `process.rs` (launch/stop), `state.rs` (paths/config/records), `catalog.rs` + `runners.json`
   (runner profiles), `migrate.rs` (foreign installs), `shared.rs` (save/cache junctions),
   `driver_cache.rs` (NVIDIA DXCache), `crash.rs` (diagnosis), `storage.rs` (path moves),
+  `benchmark.rs` (portwatchvi.org FPS + leaderboard scrape, 6 h disk cache),
   `util.rs` (atomic write, args, sha256, zip).
 - `src/`: `pages/` (Home, Runners, Settings), `components/` (+ shadcn-style `components/ui/`),
   `lib/api.ts` (thin `invoke` wrappers), `lib/types.ts` (mirrors Rust camelCase serde),
@@ -75,6 +76,10 @@ errors, comments explaining the why).
 - **Pipeline cache keys are build-scoped.** Sharing the folder is not the same as reusing
   blobs: each fork compiles its own set once (`cache_report_cmd` exposes the folder, sizes
   and whether each runner resolves inside it). Never copy or force blobs between builds.
+- **portwatchvi.org has no JSON API.** `/api/*`, `/gpu/<slug>.json` and the `?_rsc=` variants
+  all answer HTML, so `benchmark.rs` scrapes two server-rendered tables with plain string
+  matching (no `regex` dependency). When the markup moves the parsers return `None` and the
+  panel hides itself; `cargo test -- --ignored scrapes_the_live_site` is the check to re-run.
 - **Junctions are directories.** `data\7952987A` and `cache` may be junctions to another
   install. Use `shared::remove_link`, never `remove_dir_all`, on a linked path — the latter
   deletes the user's saves. Check `symlink_metadata().file_type().is_symlink()`.
