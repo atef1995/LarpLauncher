@@ -174,5 +174,24 @@
         "D3D12\\D3D12Core.dll"
       ]
     }
+  },
+  {
+    "id": "clancy",
+    "name": "Clancy",
+    "tagline": "Independent compatibility layer with its own GUI launcher",
+    "repo": "ka1qux/clancy-larp",
+    "kind": "release_zip",
+    "assetInclude": "clancy-",
+    "assetExclude": "linux,sha256",
+    "stripRoot": false,
+    "launch": {
+      "exe": "Clancy Launcher.exe",
+      "args": ""
+    },
+    "preserve": [],
+    "accent": "cyan",
+    "sizeHint": "~30 MB",
+    "note": "Play opens Clancy's own launcher: pick the game folder there once. NVIDIA cards must run nvidia-shader-heap.cmd as administrator once, or the game closes with Device Lost.",
+    "benchmark": "clancy-larp"
   }
 ]

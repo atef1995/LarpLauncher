@@ -103,6 +103,10 @@ pub struct RunnerProfile {
     /// Exe produced by the build (relative to the clone root).
     #[serde(default)]
     pub built_exe: String,
+    /// PortWatch VI build slug this runner corresponds to (`/builds/<slug>`),
+    /// when the site tracks it. Empty for runners the site does not know about.
+    #[serde(default)]
+    pub benchmark: String,
 }
 
 /// Returns the shipped catalog. It is embedded so a broken installation still starts.
@@ -174,6 +178,24 @@ mod tests {
         let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
         assert!(matches("victory.exe"));
         assert!(!matches("victory.pdb"));
+    }
+
+    #[test]
+    fn clancy_takes_the_windows_zip_and_its_own_launcher() {
+        let p = profile("clancy");
+        let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
+        assert!(matches("Clancy-2.1.0.zip"));
+        assert!(!matches("Clancy-2.1.0-linux.zip"));
+        assert!(!matches("Clancy-2.1.0.zip.sha256"));
+        assert_eq!(p.entry_point("x"), "Clancy Launcher.exe");
+        assert!(!p.strip_root, "the zip has no wrapping folder");
+    }
+
+    #[test]
+    fn profiles_name_the_portwatch_build_they_correspond_to() {
+        assert_eq!(profile("clancy").benchmark, "clancy-larp");
+        // A runner without a tracked build must stay empty, not panic.
+        assert_eq!(profile("vodka").benchmark, "");
     }
 
     #[test]
