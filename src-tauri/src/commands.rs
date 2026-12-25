@@ -740,6 +740,18 @@ pub async fn apply_recommendation(
 }
 
 #[tauri::command]
+pub async fn portwatch_benchmarks(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<crate::benchmark::BenchReport, String> {
+    let hw = tokio::task::spawn_blocking(|| crate::hardware::detect_cached(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    let slug = crate::benchmark::gpu_slug(&hw.gpu, hw.vram_mb);
+    Ok(crate::benchmark::report(&state, &hw.gpu, slug, force.unwrap_or(false)).await)
+}
+
+#[tauri::command]
 pub async fn hardware_info(force: Option<bool>) -> Result<crate::hardware::HardwareReply, String> {
     tokio::task::spawn_blocking(move || {
         let hw = crate::hardware::detect_cached(force.unwrap_or(false));

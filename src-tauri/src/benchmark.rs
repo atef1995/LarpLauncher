@@ -7,6 +7,10 @@
 //! `None` / `available: false` and the UI hides the panel. Nothing here may fail
 //! an install, an update or a launch.
 
+use crate::state::AppState;
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 /// The GPUs the site publishes a page for (scraped from `/fps-estimator`).
 pub const SLUGS: &[&str] = &[
     "gtx-1650",
@@ -103,8 +107,6 @@ pub fn gpu_slug(name: &str, vram_mb: u64) -> Option<String> {
         .into_iter()
         .find(|candidate| SLUGS.contains(&candidate.as_str()))
 }
-
-use serde::{Deserialize, Serialize};
 
 /// One row of the `/gpu/<slug>` FPS table.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -363,6 +365,97 @@ pub fn parse_leaderboard(html: &str) -> Vec<LeaderRow> {
         });
     }
     rows
+}
+
+/// Six hours: the site recomputes a few times a day, and this keeps the panel
+/// instant on the second open.
+const TTL_SECS: u64 = 6 * 60 * 60;
+const USER_AGENT: &str = concat!("LarpLauncher/", env!("CARGO_PKG_VERSION"));
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cache_path(st: &AppState) -> std::path::PathBuf {
+    st.data_root().join("portwatch.json")
+}
+
+fn load_cache(st: &AppState) -> Option<BenchReport> {
+    let raw = std::fs::read_to_string(cache_path(st)).ok()?;
+    serde_json::from_str::<BenchReport>(&raw).ok()
+}
+
+fn save_cache(st: &AppState, report: &BenchReport) {
+    if let Ok(json) = serde_json::to_vec_pretty(report) {
+        let _ = crate::util::atomic_write(&cache_path(st), &json);
+    }
+}
+
+async fn fetch(client: &reqwest::Client, url: &str) -> Option<String> {
+    let response = client
+        .get(url)
+        .header("User-Agent", USER_AGENT)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.text().await.ok()
+}
+
+/// Scrapes (or returns the cached copy of) the site's reading for this GPU.
+/// Never fails: an uncovered card or a changed page comes back as
+/// `available: false` with a reason the UI can print.
+pub async fn report(st: &AppState, gpu: &str, slug: Option<String>, force: bool) -> BenchReport {
+    let Some(slug) = slug else {
+        return BenchReport {
+            gpu: gpu.to_string(),
+            reason: format!(
+                "PortWatch VI does not publish a page for {gpu}, so there is no benchmark to show."
+            ),
+            ..Default::default()
+        };
+    };
+    if !force {
+        if let Some(cached) = load_cache(st) {
+            if cached.slug == slug && now_unix().saturating_sub(cached.fetched) < TTL_SECS {
+                return cached;
+            }
+        }
+    }
+    let page = fetch(&st.client, &format!("https://portwatchvi.org/gpu/{slug}")).await;
+    let home = fetch(&st.client, "https://portwatchvi.org/").await;
+    let Some((best, builds)) = page.as_deref().and_then(parse_gpu_page) else {
+        // Keep a stale copy rather than blanking the panel.
+        if let Some(stale) = load_cache(st) {
+            if stale.slug == slug {
+                return stale;
+            }
+        }
+        return BenchReport {
+            gpu: gpu.to_string(),
+            slug,
+            reason: "PortWatch VI could not be read (offline, or its page layout changed)."
+                .to_string(),
+            ..Default::default()
+        };
+    };
+    let report = BenchReport {
+        available: true,
+        gpu: gpu.to_string(),
+        slug,
+        best,
+        builds,
+        leaderboard: home.as_deref().map(parse_leaderboard).unwrap_or_default(),
+        fetched: now_unix(),
+        reason: String::new(),
+    };
+    save_cache(st, &report);
+    report
 }
 
 #[cfg(test)]

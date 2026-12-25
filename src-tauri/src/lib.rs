@@ -82,6 +82,7 @@ pub fn run() {
             commands::read_logs,
             commands::runner_disk,
             commands::hardware_info,
+            commands::portwatch_benchmarks,
             commands::apply_recommendation,
             runner_settings::read_runner_settings,
             runner_settings::write_runner_settings,
