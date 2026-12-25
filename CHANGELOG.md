@@ -6,6 +6,24 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-25
+
+### Added
+- Clancy and Darner are installable. Both come from the PortWatch VI top seven and both host
+  their releases outside GitHub, so they use the pieces that were already there: Clancy
+  (`ka1qux/clancy-larp`) ships one Windows zip whose root holds `Clancy Launcher.exe`, and Darner
+  (`git.gtahub.st/TrustNo1/Darner`) ships a single `darner.exe` per release through the mirror
+  path that larpcity already needed. Darner plays through its documented command line
+  (`darner.exe run "<exe>" --execute --console series-x`); Play on Clancy opens its own launcher,
+  where you pick the game folder once.
+- The Runners page shows PortWatch VI's frame rates for the card in this machine. A new panel
+  names the detected GPU, the build the site calls the best pick, and each tracked build's score,
+  1080p / 1440p / 1440p ray-traced estimates and VRAM fit, with `DMCA 451` on the builds Take-Two
+  has taken down and `installed` on the row that matches a runner you already have. The site has
+  no JSON API — every URL answers HTML, `?_rsc=` included — so the launcher reads its two
+  tables directly, caches the result for six hours in `portwatch.json` beside `config.json`, and
+  hides the panel when the markup moves instead of guessing.
+
 ## [0.4.5] - 2026-12-22
 
 ### Added
