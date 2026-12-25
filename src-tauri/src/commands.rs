@@ -47,6 +47,8 @@ pub struct RunnerView {
     pub runtimes_ready: bool,
     /// Play opens the runner's own GUI launcher instead of starting it directly.
     pub own_launcher: bool,
+    /// PortWatch VI build this runner is, when the site tracks it.
+    pub benchmark: String,
 }
 
 #[derive(Serialize)]
@@ -135,6 +137,7 @@ fn view(st: &AppState, p: &RunnerProfile) -> RunnerView {
             .iter()
             .all(|file| install_dir.join(file).is_file()),
         own_launcher: crate::process::own_launcher(p, &install_dir),
+        benchmark: p.benchmark.clone(),
     }
 }
 

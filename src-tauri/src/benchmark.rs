@@ -51,7 +51,7 @@ pub const SLUGS: &[&str] = &[
 /// Deck's "AMD Custom GPU 0405", …) — the panel then stays hidden.
 pub fn gpu_slug(name: &str, vram_mb: u64) -> Option<String> {
     let lower = name.to_ascii_lowercase();
-    let mut token_filter = |token: &str| {
+    let token_filter = |token: &str| {
         !token.is_empty()
             && !matches!(
                 token,

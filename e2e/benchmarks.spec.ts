@@ -5,7 +5,13 @@ import { launchApp } from "./fixtures/app";
 // up in one of three honest states: a table for this GPU, "no page for this
 // card", or "could not be read". Anything else (blank area, crash) fails.
 test("the runners page reports PortWatch VI benchmarks or says why it cannot", async () => {
-  const app = await launchApp({ runners: [{ id: "larp-nvidia", entry: "series-x.cmd" }] });
+  const app = await launchApp({
+    runners: [
+      { id: "larp-nvidia", entry: "series-x.cmd" },
+      // Proves the new PortWatch entry is a real, installable runner card.
+      { id: "clancy", entry: "Clancy Launcher.exe" },
+    ],
+  });
   try {
     const { page } = app;
     await page.getByRole("button", { name: "Runners", exact: true }).click();
@@ -14,6 +20,9 @@ test("the runners page reports PortWatch VI benchmarks or says why it cannot", a
     // Anything except a resolved state (still spinning) fails the test.
     const reason = page.getByText(/PortWatch VI (could not be read|does not publish a page)/);
     await expect(table.or(reason).first()).toBeVisible({ timeout: 60_000 });
+
+    // The runner added from the PortWatch top 7 is on the page either way.
+    await expect(page.getByText("Clancy", { exact: true })).toBeVisible();
 
     if (await table.isVisible()) {
       // The site always lists at least a handful of builds for a covered card.

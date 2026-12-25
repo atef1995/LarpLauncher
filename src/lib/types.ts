@@ -51,6 +51,8 @@ export type RunnerView = {
   runtimesReady: boolean;
   /** Play opens the runner's own GUI launcher instead of starting it directly. */
   ownLauncher: boolean;
+  /** PortWatch VI build this runner is, when the site tracks it. */
+  benchmark: string;
 };
 
 /** One row of PortWatch VI's per-GPU FPS table. */

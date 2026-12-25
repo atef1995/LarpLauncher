@@ -16,10 +16,13 @@ export function BenchmarkPanel({
   report,
   loading,
   refresh,
+  installed = [],
 }: {
   report: BenchReport | null;
   loading: boolean;
   refresh: () => void;
+  /** PortWatch build slugs this install has, so their rows can be marked. */
+  installed?: string[];
 }) {
   if (!report || !report.available) {
     return (
@@ -75,6 +78,7 @@ export function BenchmarkPanel({
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{build.name}</span>
                     {row?.status === "DMCA 451" && <Badge variant="destructive">DMCA 451</Badge>}
+                    {installed.includes(build.slug) && <Badge variant="secondary">installed</Badge>}
                     {report.best && build.name === report.best && (
                       <Badge variant="emerald">best pick</Badge>
                     )}

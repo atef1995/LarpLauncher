@@ -79,6 +79,7 @@ export function Runners({ launcher }: { launcher: Launcher }) {
         report={launcher.bench ?? null}
         loading={launcher.benchLoading}
         refresh={() => void launcher.loadBench(true)}
+        installed={runners.filter((runner) => runner.installed && runner.benchmark).map((runner) => runner.benchmark)}
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
