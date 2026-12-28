@@ -6,6 +6,8 @@ and publishes it as the release body.
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-28
+
 ### Fixed
 - The four runners Take-Two took down now install again. GitHub answers HTTP 451 for
   `larpcity/larp`, `iceboerg00/larp-amd`, `ReTerryDavis/ReVIctory` and `skuza-oss/vodka`, so LarpCity
