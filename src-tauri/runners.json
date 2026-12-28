@@ -35,6 +35,7 @@
     "name": "LarpCity (AMD)",
     "tagline": "Radeon-tuned build maintained by the larp-amd project",
     "repo": "iceboerg00/larp-amd",
+    "mirror": "https://git.gtahub.st/iceboerg00/larp-amd",
     "kind": "release_zip",
     "assetInclude": "larp-amd",
     "assetExclude": "linux,update",
@@ -65,8 +66,8 @@
     "tagline": "Universal Windows build with native shader translation and its own desktop launcher",
     "repo": "larp-more-better/larp-more-better",
     "kind": "release_zip",
-    "assetInclude": "universal",
-    "assetExclude": "source,sha256",
+    "assetInclude": "LarpMoreBetter-",
+    "assetExclude": "dropin,source,sha256",
     "stripRoot": true,
     "launch": {
       "exe": "larp-launcher.exe",
@@ -88,14 +89,15 @@
       "controls.ini"
     ],
     "accent": "emerald",
-    "sizeHint": "~182 MB",
-    "note": "One universal zip for every CPU. Play hands off to the package's own launcher (--play), so its pre-flight checks stay in place; Series S and the hardware presets are picked inside larp-launcher.exe."
+    "sizeHint": "~232 MB",
+    "note": "One zip for every CPU (the release asset is LarpMoreBetter-<version>.zip since 0.8.1). Play hands off to the package's own launcher (--play), so its pre-flight checks stay in place; Series S and the hardware presets are picked inside larp-launcher.exe."
   },
   {
     "id": "revictory",
     "name": "ReVIctory",
     "tagline": "Single-binary runner with its own settings slate",
     "repo": "ReTerryDavis/ReVIctory",
+    "mirror": "https://git.gtahub.st/github/ReTerryDavis--ReVIctory",
     "kind": "release_asset",
     "assetInclude": "victory.exe",
     "assetExclude": ".pdb",
@@ -115,7 +117,8 @@
     "tagline": "Compiled from git on this machine",
     "repo": "ReTerryDavis/ReVIctory",
     "kind": "source",
-    "gitUrl": "https://github.com/ReTerryDavis/ReVIctory.git",
+    "mirror": "https://git.gtahub.st/github/ReTerryDavis--ReVIctory",
+    "gitUrl": "https://git.gtahub.st/github/ReTerryDavis--ReVIctory.git",
     "buildCommands": [
       "cargo build --release"
     ],
@@ -136,6 +139,7 @@
     "name": "VODKA",
     "tagline": "NVIDIA RTX fork of larp with its own launcher and PC setup",
     "repo": "skuza-oss/vodka",
+    "mirror": "https://git.gtahub.st/github/skuza-oss--vodka",
     "kind": "release_zip",
     "assetInclude": "vodka-win64.zip",
     "assetExclude": "",
@@ -166,7 +170,7 @@
     ],
     "accent": "violet",
     "sizeHint": "~17 MB + runtimes",
-    "note": "NVIDIA RTX only. Play opens VODKA's own launcher; its settings and runtime installer live there.",
+    "note": "NVIDIA RTX only. Play opens VODKA's own launcher; its settings and runtime installer live there. The GitHub repo was DMCA'd on 2026-12-22, so installs come from the mirror: a read-only copy of the last official release, v0.9.0.",
     "runtimes": {
       "script": "scripts\\get-runtimes.ps1",
       "components": "D3D12,DLSS,Streamline,MFG,FSR,SDL3",
@@ -216,7 +220,7 @@
       "controls.ini"
     ],
     "accent": "violet",
-    "sizeHint": "~74 MB",
+    "sizeHint": "~40 MB",
     "note": "Saves and settings live in %LOCALAPPDATA%\\darner, so a reinstall keeps them. The exe writes its own D3D12 runtime beside itself on first start.",
     "benchmark": "darner"
   }

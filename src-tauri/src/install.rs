@@ -881,9 +881,44 @@ mod tests {
             .unwrap_or_else(|| panic!("no {} in {} releases", p.asset_include, p.mirror));
         println!("{tag} -> {} ({} bytes)", asset.name, asset.size);
         assert_eq!(asset.name, "darner.exe");
-        assert!(asset.size > 50_000_000, "a real runner build, not a stub");
+        // Darner's builds swing between ~38 MB and ~320 MB depending on the
+        // profile it was linked with, so only a floor that rejects a stub.
+        assert!(asset.size > 10_000_000, "a real runner build, not a stub");
         assert!(asset.browser_download_url.ends_with("/darner.exe"));
         assert!(!tag.is_empty());
+    }
+
+    /// GitHub answers 451 (DMCA) for every runner below, so installing and
+    /// checking for updates goes through the mirror. This is the live check
+    /// that a mirror still serves an asset the catalog's patterns accept.
+    #[tokio::test]
+    #[ignore = "network: hits git.larpcity.xyz and git.gtahub.st"]
+    async fn taken_down_runners_resolve_an_asset_from_their_mirror() {
+        let client = reqwest::Client::builder()
+            .user_agent("LarpLauncher-test")
+            .build()
+            .expect("client");
+        for id in ["larp-nvidia", "larp-amd", "revictory", "vodka"] {
+            let p = catalog::profiles()
+                .into_iter()
+                .find(|p| p.id == id)
+                .unwrap_or_else(|| panic!("{id} profile"));
+            assert!(!p.mirror.is_empty(), "{id} has no mirror to fall back on");
+            let releases = fetch_mirror(&client, &p.mirror)
+                .await
+                .unwrap_or_else(|e| panic!("{id}: mirror list failed: {e}"));
+            let (tag, asset) = find_asset(&releases, &p.asset_include, &p.asset_exclude)
+                .unwrap_or_else(|| {
+                    panic!("{id}: no {} in {} releases", p.asset_include, p.mirror)
+                });
+            println!("{id}: {tag} -> {} ({} bytes)", asset.name, asset.size);
+            assert!(
+                asset.size > 1_000_000,
+                "{id}: {} looks like a stub",
+                asset.name
+            );
+            assert!(asset.browser_download_url.starts_with("http"));
+        }
     }
 
     fn temp(name: &str) -> PathBuf {

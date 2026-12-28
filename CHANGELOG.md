@@ -7,6 +7,21 @@ and publishes it as the release body.
 ## [Unreleased]
 
 ### Fixed
+- The four runners Take-Two took down now install again. GitHub answers HTTP 451 for
+  `larpcity/larp`, `iceboerg00/larp-amd`, `ReTerryDavis/ReVIctory` and `skuza-oss/vodka`, so LarpCity
+  keeps its own host (`git.larpcity.xyz`), and LarpCity (AMD), ReVIctory (both the exe and the
+  source entry) and VODKA fall back to their gtahub mirrors. VODKA's mirror is a read-only copy of
+  the last official release, v0.9.0, frozen when the repo went down on 2026-12-22.
+- larp-more-better updates again: the package renamed its asset at 0.8.1, so `universal` no longer
+  appears in the file name and the catalog matched nothing. The pattern is now
+  `LarpMoreBetter-`, with the drop-in diff, source archive and checksum list excluded.
+- Darner's size hint follows the current build (~40 MB; it swings between 38 and 320 MB).
+
+### Changed
+- The live scrape test no longer pins the tracker's ranking: portwatchvi.org re-picked
+  `larp-more-better` over Darner, its GPU page now lists one build and its leaderboard grew to ten
+  rows of which the five `Lab` entries link to the lab page instead of `/builds/<slug>`. The test
+  asserts what the parser can still promise.
 - Runners no longer share one shader/pipeline cache. VODKA's `cache\` used to be a junction to
   LarpCity's, and the machine-wide `%LOCALAPPDATA%\larp\cache` was pointed at it too — the
   compiled blobs are keyed by build, so a fork reading another build's cache misses the fast

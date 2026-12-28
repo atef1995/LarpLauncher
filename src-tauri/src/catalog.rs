@@ -216,6 +216,30 @@ mod tests {
     }
 
     #[test]
+    fn taken_down_runners_fall_back_to_a_mirror() {
+        // GitHub answers 451 (DMCA) for these three, so without a mirror the
+        // update check errors and the card can never install anything.
+        assert_eq!(
+            profile("larp-amd").mirror,
+            "https://git.gtahub.st/iceboerg00/larp-amd"
+        );
+        assert_eq!(
+            profile("revictory").mirror,
+            "https://git.gtahub.st/github/ReTerryDavis--ReVIctory"
+        );
+        assert_eq!(
+            profile("vodka").mirror,
+            "https://git.gtahub.st/github/skuza-oss--vodka"
+        );
+        // The source entry clones from the mirror too: the GitHub URL is gone.
+        // The source entry clones from the mirror too, and still reads the
+        // release list from it for the tag: GitHub answers 451 for both.
+        let src = profile("revictory-src");
+        assert_eq!(src.git_url, "https://git.gtahub.st/github/ReTerryDavis--ReVIctory.git");
+        assert_eq!(src.mirror, "https://git.gtahub.st/github/ReTerryDavis--ReVIctory");
+    }
+
+    #[test]
     fn console_mode_picks_the_right_entry_point() {
         let p = profile("larp-nvidia");
         assert_eq!(p.entry_point("x"), "series-x.cmd");
@@ -224,11 +248,13 @@ mod tests {
     }
 
     #[test]
-    fn larp_more_better_takes_the_universal_zip() {
+    fn larp_more_better_takes_the_launcher_zip() {
         let p = profile("larp-more-better");
         let matches = |name: &str| asset_matches(name, &p.asset_include, &p.asset_exclude);
-        assert!(matches("larp-more-better-v0.6.3-universal.zip"));
-        // The release also carries a source archive and a checksum list.
+        // The package was renamed at 0.8.1: no more `universal` in the asset name.
+        assert!(matches("LarpMoreBetter-0.9.1.zip"));
+        // The release also carries a drop-in diff, a source archive and a checksum list.
+        assert!(!matches("LarpMoreBetter-0.8.1-dropin-from-0.8.0.zip"));
         assert!(!matches("larp-more-better-v0.6.0-source-58cf4da.zip"));
         assert!(!matches("larp-more-better-v0.6.3-SHA256SUMS.txt"));
         assert_eq!(p.entry_point("x"), "larp-launcher.exe");
